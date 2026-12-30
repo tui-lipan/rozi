@@ -172,7 +172,7 @@ session. After updating rozi, restart running sessions to pick up its new built-
 | `resume.argv` | no | Native resume command; see [Declare native resume support](#declare-native-resume-support). |
 | `resume.attach` | no | Command for a conversation that is still running; see the same section. |
 | `launch_prompt` | no | Which launch arguments carry a prompt; see [Recognize a launch prompt](#recognize-a-launch-prompt). |
-| `follow_ups` | no | Text typed in while the agent works reaches it as a follow-up, so rozi may type [messages](#ask-another-agent) in mid-turn. On for Claude Code, Codex, and Antigravity. |
+| `follow_ups` | no | Text typed in while the agent works reaches it as a follow-up, so rozi may type [questions and messages](#ask-another-agent) in mid-turn. On for Claude Code, Codex, and Antigravity. |
 
 A new definition needs at least one name or path. Only an override of a built-in may omit `match`.
 A second definition with the same `id` in the same file is ignored.
@@ -633,9 +633,8 @@ if the ask fails, the copies are removed.
 
 Send a message with `agents ask --no-reply --target <PANE> -- <TEXT>` when you only need it delivered.
 The message stays `active` until rozi sees its id, the agent reports reading it, or it starts a
-turn on an idle agent. It then becomes `delivered` and has no answer. Messages
-waiting on the same agent are typed in together, in one turn. Once one has waited five minutes on
-an agent that is working and takes follow-ups, they are typed in mid-turn, as with `--now`.
+turn on an idle agent. It then becomes `delivered` and has no answer. Consecutive
+messages for the same agent arrive together. A question between messages keeps its place.
 
 `--stdin` reads the text from stdin instead. Text over 4 KiB is typed as its first line and the
 `agents request <ID>` command that prints all of it, as are messages past the first 4 KiB of a
@@ -648,7 +647,9 @@ holds requests back until you send or clear it. The typed text names the request
 it: `rozi agents reply <ID> --format text --stdin`, with the answer on stdin. If the agent neither
 starts a turn nor shows the request within ten seconds, rozi types it once more when nothing on its
 screen changed, and otherwise fails it: a program still starting can drop what is typed into it.
-Without `--now`, an agent receives one request at a time. An approval dialog or usage-limit pause keeps an active
+Once a question or message has waited five minutes and reached the front of its agent's queue,
+rozi can type it into a working agent with `follow_ups` enabled. The same safeguards and four-question
+follow-up limit apply as with `--now`. An approval dialog or usage-limit pause keeps an active
 request open. A delivered request with a known native conversation stays open if its agent
 restarts in the same pane. Once the agent reports the original conversation in its slot or on
 screen, it can reply to the original request id. Without a reply, the answer is the agent's

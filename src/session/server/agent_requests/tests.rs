@@ -703,11 +703,12 @@ fn a_request_waits_for_an_unsent_draft_to_leave_the_prompt() {
     assert_eq!(waiting.state, AgentRequestState::Queued);
     assert_eq!(waiting.reason.as_deref(), Some(UNSENT_TEXT));
 
-    // Nor does a message that waited long enough go in mid-turn.
+    // Neither a question nor a message that waited long enough goes in mid-turn.
     rig.server.agent_requests.digest_after = Duration::ZERO;
     rig.set_state(3, DetectedAgentState::Working);
     rig.server.pump_agent_requests();
     assert_eq!(rig.request(&message.id).state, AgentRequestState::Queued);
+    assert_eq!(rig.request(&request.id).state, AgentRequestState::Queued);
 
     rig.set_state(3, DetectedAgentState::Idle);
     draw(&mut rig, "idle-with-background-shell");
@@ -1097,11 +1098,12 @@ fn messages_waiting_on_an_agent_reach_it_together_in_one_turn() {
     let mut rig = Rig::new(&[2, 3]);
     rig.set_state(3, DetectedAgentState::Working);
     let moved = rig.message(2, 3, "The base branch moved.");
-    let request = rig.ask(Some(2), 3, "Review the parser");
     let long = format!("Contract notes\n{}", "x".repeat(INLINE_PROMPT_BYTES));
     let notes = rig.message(2, 3, &long);
     let passed = rig.message(2, 3, "Tests pass.");
 
+    let request = rig.ask(Some(2), 3, "Review the parser");
+    let later = rig.message(2, 3, "Do not jump the question");
     rig.set_state(3, DetectedAgentState::Idle);
     rig.server.pump_agent_requests();
     for message in [&moved, &notes, &passed] {
@@ -1125,11 +1127,13 @@ fn messages_waiting_on_an_agent_reach_it_together_in_one_turn() {
     // Each is kept while the agent may still read it, not only the first.
     let agent = rig.agent(3);
     assert!(rig.server.agent_requests.in_run(&agent, &notes.id));
-    // A request asked among them still waits for a turn of its own.
+    // A digest stops at the next question.
+    assert_eq!(rig.request(&later.id).state, AgentRequestState::Queued);
     assert_eq!(rig.request(&request.id).state, AgentRequestState::Queued);
     rig.run_turn(3);
     assert_eq!(rig.request(&request.id).state, AgentRequestState::Active);
     assert!(!rig.server.agent_requests.in_run(&agent, &notes.id));
+    assert_eq!(rig.request(&later.id).state, AgentRequestState::Queued);
 }
 
 #[test]
@@ -4351,4 +4355,36 @@ fn mid_turn_digest_confirms_each_message_even_after_reply_later() {
     assert_eq!(rig.request(&lost.id).state, AgentRequestState::Active);
     rig.set_state(3, DetectedAgentState::Idle);
     assert_eq!(rig.request(&lost.id).reason.as_deref(), Some(NOT_TAKEN));
+}
+
+#[test]
+fn queued_questions_follow_up_in_order_after_five_minutes() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.set_state(3, DetectedAgentState::Working);
+    let questions: Vec<_> = (0..MAX_RIDERS + 2)
+        .map(|i| rig.ask(Some(2), 3, &format!("Question {i}")))
+        .collect();
+    let message = rig.message(2, 3, "After the questions");
+    rig.report(3, protocol::AgentState::Working, "s1");
+    assert_eq!(
+        rig.request(&questions[0].id).state,
+        AgentRequestState::Queued
+    );
+    for stored in &mut rig.server.agent_requests.requests {
+        stored.asked -= Duration::from_secs(300);
+    }
+    rig.server.pump_agent_requests();
+    for question in &questions[..=MAX_RIDERS] {
+        let sent = rig.request(&question.id);
+        assert_eq!(sent.state, AgentRequestState::Active);
+        assert_eq!(sent.reason.as_deref(), Some(DELIVERED_MID_TURN));
+        assert_eq!(sent.to_native_session.as_deref(), Some("s1"));
+    }
+    let last = questions.last().unwrap();
+    assert_eq!(rig.request(&last.id).state, AgentRequestState::Queued);
+    assert_eq!(rig.request(&message.id).state, AgentRequestState::Queued);
+    rig.report(3, protocol::AgentState::Idle, "s1");
+    rig.server.pump_agent_requests();
+    assert_eq!(rig.request(&last.id).state, AgentRequestState::Active);
+    assert_eq!(rig.request(&message.id).state, AgentRequestState::Queued);
 }

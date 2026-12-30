@@ -62,10 +62,9 @@ const DELIVERED: &str = "typed into the agent; waiting for its answer";
 /// What an active request says once typed into an agent that was busy at the time.
 const DELIVERED_MID_TURN: &str =
     "typed into the agent while it was busy; it takes it as a follow-up";
-/// How many requests may be typed into an agent with `now` during a run it is answering another.
+/// How many follow-up questions can join an active run.
 const MAX_RIDERS: usize = 4;
-/// How long a message waits on a busy agent that takes follow-ups before it is typed in mid-turn,
-/// together with every other message waiting on that agent.
+/// How long a queued question or message waits before delivery to a working agent that takes follow-ups.
 const DIGEST_AFTER: Duration = Duration::from_secs(5 * 60);
 /// A prompt longer than this is typed as its first line and the command that shows the rest, as
 /// is a message once a digest has typed this much.
@@ -321,7 +320,7 @@ fn write_back(address: &crate::control::AskerAddress) -> String {
 
 /// One follow-up typed into an active delivery slot, in delivery order.
 enum RunDelivery {
-    /// A request typed in with `--now` that settles with this run unless answered first.
+    /// A follow-up question that settles with this run unless answered first.
     Request(String),
     /// A `--no-reply` message or digest typed in mid-turn. Owes no answer and does not count
     /// against [`MAX_RIDERS`], yet keeps its turn position so its integration response cannot
@@ -340,7 +339,7 @@ impl RunDelivery {
 
 struct DeliverySlot {
     request: String,
-    /// Follow-ups typed in during this run, in delivery order: `--now` requests and mid-turn
+    /// Follow-ups typed in during this run, in delivery order: questions and mid-turn
     /// no-reply digests. Keeping both in order preserves response attribution while only
     /// `RunDelivery::Request` entries count against [`MAX_RIDERS`].
     riders: Vec<RunDelivery>,
@@ -2716,11 +2715,12 @@ impl SessionServer {
                 continue;
             }
             let readiness = match self.request_readiness(&id, now) {
-                // Keep per-target delivery FIFO: an earlier queued request waiting on this
-                // target must not be jumped by a later one on the ordinary delivery path.
-                Readiness::Ready(_) if waiting_targets.contains(&to) => {
+                Readiness::Ready(_) | Readiness::Wait(_) if waiting_targets.contains(&to) => {
                     Readiness::Wait("waiting for an earlier request to this agent".into())
                 }
+                Readiness::Wait(reason) => self
+                    .mid_turn_delivery(&id, now)
+                    .map_or(Readiness::Wait(reason), Readiness::Ready),
                 other => other,
             };
             let outcome = match readiness {
@@ -2728,27 +2728,14 @@ impl SessionServer {
                     let batch = self.with_waiting_messages(&id);
                     match self.deliver_request(&batch, state) {
                         Ok(()) => continue,
-                        Err(reason) => {
-                            waiting_targets.insert(to);
-                            Readiness::Wait(reason)
-                        }
-                    }
-                }
-                Readiness::Wait(reason) => {
-                    waiting_targets.insert(to);
-                    match self.mid_turn_digest(&id, now) {
-                        Some(state) => {
-                            let batch = self.with_waiting_messages(&id);
-                            match self.deliver_request(&batch, state) {
-                                Ok(()) => continue,
-                                Err(_) => Readiness::Wait(reason),
-                            }
-                        }
-                        None => Readiness::Wait(reason),
+                        Err(reason) => Readiness::Wait(reason),
                     }
                 }
                 other => other,
             };
+            if matches!(outcome, Readiness::Wait(_)) {
+                waiting_targets.insert(to);
+            }
             let info = self.agent_requests.info_mut(&id).expect("queued above");
             match outcome {
                 Readiness::Fail(reason) => settle(info, AgentRequestState::Failed, Some(reason)),
@@ -2760,7 +2747,7 @@ impl SessionServer {
         }
     }
 
-    /// `id`, and when it is a message, every other message queued for the same agent in the same
+    /// `id`, and when it is a message, the consecutive messages queued for that agent in the same
     /// conversation it is in now, oldest first: they are typed in together as one digest. The run
     /// keeps them until it ends, so only those that fit in what is left of the protected budget
     /// join; the rest wait for the next turn. `id` goes alone, as any single delivery does.
@@ -2789,14 +2776,13 @@ impl SessionServer {
             .requests
             .iter()
             .map(|stored| &stored.info)
-            .filter(|info| {
+            .filter(|info| info.state == AgentRequestState::Queued && info.to == to)
+            .take_while(|info| {
                 info.no_reply
-                    && info.state == AgentRequestState::Queued
-                    && info.to == to
                     && (info.to_native_session.is_none()
                         || info.to_native_session == native_session)
             })
-            .filter(|info| {
+            .take_while(|info| {
                 if info.id == id {
                     return true;
                 }
@@ -2817,26 +2803,14 @@ impl SessionServer {
         batch
     }
 
-    /// The state of the busy agent message `id` waits on, when the message has waited long
-    /// enough to be typed in mid-turn: the agent takes follow-ups, it is working, and typing into
-    /// it now is safe. Only the oldest message waiting on an agent asks this, so a digest goes out
-    /// at most once per [`AgentRequestStore::digest_after`].
-    fn mid_turn_digest(&mut self, id: &str, now: Instant) -> Option<protocol::AgentState> {
+    /// Deliver only the head of this agent's queue, with the same guards as `--now`.
+    fn mid_turn_delivery(&mut self, id: &str, now: Instant) -> Option<protocol::AgentState> {
         let stored = self.agent_requests.get(id)?;
-        if !stored.info.no_reply
-            || now.saturating_duration_since(stored.asked) < self.agent_requests.digest_after
-        {
+        if now.saturating_duration_since(stored.asked) < self.agent_requests.digest_after {
             return None;
         }
-        // Every mid-turn digest stays protected until its run ends; do not admit even its first
-        // message past the session's protected storage budget.
+        let no_reply = stored.info.no_reply;
         let prompt_len = stored.info.prompt.len();
-        if !self
-            .agent_requests
-            .fits_protected_budget(request_bytes(&stored.info))
-        {
-            return None;
-        }
         let to = stored.info.to.clone();
         let runtime = self.request_agent(&to).ok()?;
         let follow_ups = self
@@ -2850,7 +2824,11 @@ impl SessionServer {
         {
             return None;
         }
-        self.now_readiness(&to, true, prompt_len).ok()
+        let state = self.now_readiness(&to, no_reply, prompt_len).ok()?;
+        if !no_reply && let Some(session) = self.answering_session(&to) {
+            self.agent_requests.info_mut(id)?.to_native_session = Some(session);
+        }
+        Some(state)
     }
 
     /// Why a queued request's asking agent can no longer receive its answer. A conversation not

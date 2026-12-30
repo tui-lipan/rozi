@@ -104,3 +104,7 @@ to the turn already in progress. The server now remembers each id seen during th
 brief appearances on alternate screens. Unconfirmed follow-ups fail at rest and take no answer
 position. An explicit reply can correct this failure. One-way messages also wait for evidence
 and an unchanged idle pane gets one retry of the entire frame.
+
+Questions now use the same five-minute threshold as messages on working agents that take
+follow-ups. The queue checks the oldest waiting item per agent, stops a digest at a question,
+and keeps later messages behind a question waiting for a free follow-up slot.

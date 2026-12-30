@@ -4,6 +4,8 @@
 
 - Define `Action`, `Action::id()` and `BINDABLE_ACTIONS` in [input/mod.rs](../../src/input/mod.rs).
   Add labels, groups and defaults to [BUILTIN_COMMANDS](../../src/commands/catalog.rs).
+  Entries sit in `CommandGroup` order, which Commands and Keybindings display. The which-key strip
+  truncates, so it ranks groups separately in `section_priority`.
   `cargo test --lib every_bindable_action_has_exactly_one_builtin_command` checks parity.
   Keep binding resolution and availability in [the registry](../../src/commands/registry.rs)
   for Help and palettes. Parse `[keys]` run/send commands in [config/input.rs](../../src/config/input.rs).

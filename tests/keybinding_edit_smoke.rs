@@ -68,7 +68,7 @@ fn body() {
     assert!(editor.contains("Global"), "{editor}");
     assert!(editor.contains("Search keybindings…"), "{editor}");
     assert!(editor.contains("Prefix · then key"), "{editor}");
-    assert!(editor.contains("APP"), "{editor}");
+    assert!(editor.contains("PANES"), "{editor}");
     assert!(!editor.contains("← w"), "{editor}");
     assert_eq!(
         backend.focused_key().map(|key| key.as_ref()),

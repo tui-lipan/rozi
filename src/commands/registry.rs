@@ -162,7 +162,7 @@ pub(crate) fn sync(ctx: &mut Context<AppRoot>) {
         entries.push(
             CommandEntry::builder(id)
                 .label(label)
-                .category(command.category)
+                .category(command.group.label())
                 .keybinding_hint_opt(hint)
                 .shortcuts(shortcuts)
                 .enabled(enabled)
@@ -221,14 +221,13 @@ pub(crate) fn offered_session_actions(
 }
 
 fn push_session_actions(ctx: &Context<AppRoot>, entries: &mut Vec<CommandEntry>) {
-    const PREFIX: &str = "session-action.";
     let actions = offered_session_actions(ctx.state.current());
     let registry = ctx.command_registry();
     let stale_ids: Vec<_> = registry
         .entries()
         .into_iter()
         .filter_map(|entry| {
-            let id = entry.id.as_str().strip_prefix(PREFIX)?;
+            let id = entry.id.as_str().strip_prefix(SESSION_ACTION_PREFIX)?;
             (!actions.iter().any(|action| action.id == id)).then_some(entry.id)
         })
         .collect();
@@ -238,9 +237,9 @@ fn push_session_actions(ctx: &Context<AppRoot>, entries: &mut Vec<CommandEntry>)
     for action in actions {
         let link = ctx.link().clone();
         entries.push(
-            CommandEntry::builder(format!("{PREFIX}{}", action.id))
+            CommandEntry::builder(format!("{SESSION_ACTION_PREFIX}{}", action.id))
                 .label(action.title)
-                .category("Session")
+                .category(CommandGroup::Sessions.label())
                 .repeatable(false)
                 .handler(Callback::new(move |_| {
                     link.send(Msg::RunPaletteAction(action.id.clone()))
@@ -308,7 +307,7 @@ fn push_workspace_command(
     let link = ctx.link().clone();
     entries.push(
         CommandEntry::builder(id)
-            .category("Workspaces")
+            .category(CommandGroup::Workspaces.label())
             .keybinding_hint(format!("{modifiers}{}", index + 1))
             .shortcuts(KeyBindings::from_bindings(default_shortcuts_for(
                 &ctx.state.config,
@@ -327,7 +326,7 @@ fn push_user_commands(ctx: &Context<AppRoot>, entries: &mut Vec<CommandEntry>, c
         entries.push(
             CommandEntry::builder(id)
                 .label(command.label())
-                .category("Custom")
+                .category(CUSTOM_CATEGORY)
                 .keybinding_hint(command.hint.clone())
                 .shortcuts(KeyBindings::from_bindings(command.bindings.iter().cloned()))
                 // A `send` binding stands in for the keys it types, so it repeats like them.
@@ -1901,42 +1900,15 @@ mod tests {
         assert!(!is_palette_eligible("cycle-picker-border-style"));
     }
 
+    /// The palette sorts by group, so the catalog reading in the same order is what keeps a new
+    /// command next to its neighbours, and search ties in the order people browse.
     #[test]
-    fn command_palette_categories_follow_the_compact_grouping() {
-        use std::collections::HashSet;
-
-        let mut seen = HashSet::new();
-        let categories: Vec<_> = BUILTIN_COMMANDS
+    fn catalog_reads_in_group_order() {
+        let groups: Vec<_> = BUILTIN_COMMANDS
             .iter()
-            .filter(|command| command.palette == PaletteListing::Listed)
-            .filter_map(|command| seen.insert(command.category).then_some(command.category))
+            .map(|command| command.group)
             .collect();
-        assert_eq!(
-            categories,
-            [
-                "Panes",
-                "Workspace",
-                "App",
-                "Capture",
-                "Profile",
-                "Git",
-                "Session",
-                "Collaboration",
-                "Sidebar",
-            ]
-        );
-
-        let category = |action| {
-            BUILTIN_COMMANDS
-                .iter()
-                .find(|command| command.action == action)
-                .map(|command| command.category)
-        };
-        assert_eq!(category(Action::FocusNextBlockedPane), Some("Panes"));
-        assert_eq!(category(Action::RenameWorkspace), Some("Workspace"));
-        assert_eq!(category(Action::KillWorkspace), Some("Workspace"));
-        assert_eq!(category(Action::OpenSettings), Some("App"));
-        assert_eq!(category(Action::OpenWorktrees), Some("Git"));
+        assert!(groups.is_sorted(), "{groups:?}");
     }
 
     #[test]
@@ -1954,7 +1926,10 @@ mod tests {
                 .iter()
                 .find(|command| command.action == action)
                 .unwrap();
-            assert_eq!((command.label, command.category), (label, "Capture"));
+            assert_eq!(
+                (command.label, command.group),
+                (label, CommandGroup::Capture)
+            );
             assert!(command.default_keys.is_empty(), "`{id}` has no default key");
             assert!(is_palette_eligible(id));
         }
@@ -1962,17 +1937,17 @@ mod tests {
 
     #[test]
     fn command_palette_group_relative_order_is_intentional() {
-        let actions = |category| {
+        let actions = |group| {
             BUILTIN_COMMANDS
                 .iter()
                 .filter(|command| {
-                    command.palette == PaletteListing::Listed && command.category == category
+                    command.palette == PaletteListing::Listed && command.group == group
                 })
                 .map(|command| command.action)
                 .collect::<Vec<_>>()
         };
 
-        let panes = actions("Panes");
+        let panes = actions(CommandGroup::Panes);
         assert_eq!(
             &panes[..10],
             &[
@@ -1988,20 +1963,28 @@ mod tests {
                 Action::RenamePane,
             ]
         );
-        assert_eq!(actions("Workspace")[0], Action::RenameWorkspace);
-
-        let app = actions("App");
         assert_eq!(
-            &app[..3],
+            actions(CommandGroup::Workspaces)[0],
+            Action::RenameWorkspace
+        );
+
+        let app = actions(CommandGroup::App);
+        assert_eq!(
+            &app[..4],
             &[
                 Action::OpenSettings,
                 Action::OpenExtensions,
                 Action::OpenConfigFile,
+                Action::ToggleHelp,
             ]
         );
-        assert_eq!(app.last(), Some(&Action::ToggleDevtools));
+        assert_eq!(app.last(), Some(&Action::Quit));
 
-        assert_eq!(actions("Profile")[0], Action::OpenProfilePicker);
+        assert_eq!(
+            actions(CommandGroup::Sessions)[0],
+            Action::OpenSessionPicker
+        );
+        assert_eq!(actions(CommandGroup::Agents)[0], Action::OpenAgentPicker);
         assert_eq!(
             BUILTIN_COMMANDS
                 .iter()

@@ -1592,13 +1592,13 @@ mod tests {
                     .enumerate()
                     .find_map(|(y, line)| {
                         let chars: Vec<char> = line.chars().collect();
-                        let target: Vec<char> = "Copy mode".chars().collect();
+                        let target: Vec<char> = "New pane".chars().collect();
                         chars
                             .windows(target.len())
                             .position(|window| window == target.as_slice())
                             .map(|x| (y, x))
                     })
-                    .expect("Keybindings lists Copy mode");
+                    .expect("Keybindings lists New pane");
                 frame.cell(x as u16, y as u16).fg
             };
             let open = row_color(&mut backend);
@@ -1807,7 +1807,7 @@ mod tests {
             assert!(!frame.contains("Prefix keys with"));
             assert!(!frame.contains("Mod Alt"));
             assert!(
-                !frame.contains("Edit scrollback"),
+                !frame.contains("Split down"),
                 "Global tab hides unbound commands: {frame}"
             );
             assert!(
@@ -1841,7 +1841,7 @@ mod tests {
                 .expect("show unbound bindings");
             backend.render();
             let unbound = backend.capture_frame().to_fixed_grid_lines().join("\n");
-            assert!(unbound.contains("Edit scrollback"));
+            assert!(unbound.contains("Split down"));
             assert!(unbound.contains("—"));
             assert!(!unbound.contains("not set"));
             assert!(unbound.contains("change Enter"), "{unbound}");
@@ -1851,7 +1851,7 @@ mod tests {
                 .expect("show all bindings");
             backend.render();
             let all = backend.capture_frame().to_fixed_grid_lines().join("\n");
-            assert!(all.contains("Edit scrollback"));
+            assert!(all.contains("Split down"));
             assert!(all.contains("Prefix · then key"));
             assert!(all.contains("Mod · hold + key"));
             assert_eq!(help_state(&mut backend).tab, crate::state::HelpTab::All);

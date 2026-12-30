@@ -26,6 +26,7 @@ use tui_lipan::{FloatRect, FrameLabel};
 
 use super::fg_only;
 use crate::AppRoot;
+use crate::commands::{CommandGroup, CommandSection};
 use crate::state::WORKBAR_HEIGHT;
 
 /// Blank columns between two packed columns.
@@ -125,23 +126,24 @@ const FAMILIES: &[Family] = &[
     },
 ];
 
-/// Order in which categories are *kept* when the strip runs out of height, which is the reverse of
-/// what matters in the keybindings overlay: that one is scrollable and ordered for reading, this
-/// one truncates and is ordered so the window-manager keys a hesitating user is most likely
-/// hunting for survive the cut.
-fn category_priority(category: &str) -> usize {
-    match category {
-        "Panes" => 0,
-        "Focus" => 1,
-        "Workspace" => 2,
-        "Workspaces" => 3,
-        "App" => 4,
-        "Sidebar" => 5,
-        "Session" => 6,
-        "Profile" => 7,
-        "Collaboration" => 8,
-        "Custom" => 9,
-        _ => 10,
+/// Order in which sections are *kept* when the strip runs out of height, which is not the order
+/// they are read in: Commands and the keybindings overlay scroll, while this truncates, so the
+/// window-manager keys a hesitating user is most likely hunting for come first.
+fn section_priority(section: &CommandSection) -> usize {
+    let CommandSection::Builtin(group) = section else {
+        return 9;
+    };
+    match group {
+        CommandGroup::Panes => 0,
+        CommandGroup::Focus => 1,
+        CommandGroup::Workspaces => 2,
+        CommandGroup::Text => 3,
+        CommandGroup::App => 4,
+        CommandGroup::Sidebar => 5,
+        CommandGroup::Sessions => 6,
+        CommandGroup::Agents => 7,
+        CommandGroup::Sharing => 8,
+        CommandGroup::Capture | CommandGroup::Settings => 9,
     }
 }
 
@@ -209,7 +211,7 @@ struct Candidate {
     id: String,
     keys: String,
     label: String,
-    category: String,
+    section: CommandSection,
     disabled_reason: Option<String>,
 }
 
@@ -233,7 +235,7 @@ fn candidates(ctx: &Context<AppRoot>) -> Vec<Candidate> {
                 keys,
                 label: crate::commands::builtin_label(entry.id.as_str())
                     .map_or_else(|| entry.label.to_string(), str::to_string),
-                category: entry.category.as_deref().unwrap_or("Other").to_string(),
+                section: CommandSection::of(&entry),
                 disabled_reason,
             })
         })
@@ -257,7 +259,7 @@ fn workspace_row(candidates: &[Candidate]) -> Option<Row> {
     (keys.len() == 9).then(|| Row {
         keys: "1-9".to_string(),
         label: "Workspace".to_string(),
-        priority: category_priority("Workspaces"),
+        priority: section_priority(&CommandSection::Builtin(CommandGroup::Workspaces)),
         disabled: false,
     })
 }
@@ -282,7 +284,7 @@ fn forward_prefix_row(ctx: &Context<AppRoot>) -> Option<Row> {
     Some(Row {
         keys,
         label: "Send prefix".to_string(),
-        priority: category_priority("App"),
+        priority: section_priority(&CommandSection::Builtin(CommandGroup::App)),
         disabled: false,
     })
 }
@@ -292,7 +294,7 @@ fn rows(ctx: &Context<AppRoot>) -> Vec<Row> {
 
     // Resolve every family first, then emit each one at the position of its leading member, so a
     // collapsed row keeps the place the registry gave it instead of jumping to the front of its
-    // category ahead of commands that are registered earlier.
+    // section ahead of commands that are registered earlier.
     let mut collapsed: Vec<(&'static str, String, &'static str)> = Vec::new();
     let mut claimed: HashSet<&str> = HashSet::new();
     for family in FAMILIES {
@@ -324,7 +326,7 @@ fn rows(ctx: &Context<AppRoot>) -> Vec<Row> {
             rows.push(Row {
                 keys: keys.clone(),
                 label: (*label).to_string(),
-                priority: category_priority(&candidate.category),
+                priority: section_priority(&candidate.section),
                 disabled: false,
             });
             continue;
@@ -344,7 +346,7 @@ fn rows(ctx: &Context<AppRoot>) -> Vec<Row> {
         rows.push(Row {
             keys: candidate.keys.clone(),
             label,
-            priority: category_priority(&candidate.category),
+            priority: section_priority(&candidate.section),
             disabled,
         });
     }

@@ -1,5 +1,5 @@
 use super::*;
-use crate::commands::PaletteListing;
+use crate::commands::{CommandSection, PaletteListing};
 use crate::state::CommandPaletteQuery;
 use tui_lipan::{PointerShape, SearchEntry};
 
@@ -46,10 +46,9 @@ pub(crate) fn palette_overlay(ctx: &Context<AppRoot>) -> Element {
     // Commands (labels, categories, live keybinding hints, and the handler to run) come
     // straight from the registry `commands/` builds. `commands::palette_listing` says which ids
     // appear here, and which only once there is a query; the help overlay remains the full
-    // reference, including the frequent toggles this intentionally omits. Group by category
-    // (first-seen order) so each category header appears once even when entries of the same
-    // category aren't registered contiguously.
-    let mut groups: Vec<(String, Vec<SearchEntry<Callback<()>>>)> = Vec::new();
+    // reference, including the frequent toggles this intentionally omits. Each
+    // section header appears once, in `CommandSection` order, however its entries registered.
+    let mut groups: Vec<(CommandSection, Vec<SearchEntry<Callback<()>>>)> = Vec::new();
     let mut disabled_reasons = std::collections::HashMap::new();
     let mut toggle_sidebar = None;
     let query = ctx.state.command_palette_query;
@@ -72,7 +71,7 @@ pub(crate) fn palette_overlay(ctx: &Context<AppRoot>) -> Element {
             || entry.label.to_string(),
             |action| crate::commands::resolved_label(action, "", &ctx.state),
         );
-        let category = entry.category.as_deref().unwrap_or("Other").to_string();
+        let section = CommandSection::of(&entry);
         let disabled_reason =
             action.and_then(|action| crate::commands::action_disabled_reason(action, &ctx.state));
         let handler = if let Some(reason) = disabled_reason.as_ref() {
@@ -111,25 +110,30 @@ pub(crate) fn palette_overlay(ctx: &Context<AppRoot>) -> Element {
         } else if !hint.is_empty() {
             item = item.description(picker_description(hint));
         }
-        let group = match groups.iter().position(|(name, _)| *name == category) {
+        let group = match groups.iter().position(|(known, _)| *known == section) {
             Some(group) => group,
             None => {
-                groups.push((category, Vec::new()));
+                groups.push((section.clone(), Vec::new()));
                 groups.len() - 1
             }
         };
         if entry.id.as_str() == "toggle-sidebar" {
-            toggle_sidebar = Some((group, groups[group].1.len()));
+            toggle_sidebar = Some((section, groups[group].1.len()));
         }
         groups[group].1.push(item);
     }
-    // The palette counts items in the order it lists them, which grouping has just settled.
-    let toggle_sidebar_index = toggle_sidebar.map(|(group, item)| {
-        let before: usize = groups[..group].iter().map(|(_, items)| items.len()).sum();
-        before + item
+    groups.sort_by_key(|(section, _)| section.rank());
+    // The palette counts items in the order it lists them, which sorting has just settled.
+    let toggle_sidebar_index = toggle_sidebar.map(|(section, item)| {
+        let before = groups.iter().take_while(|(known, _)| *known != section);
+        before.map(|(_, items)| items.len()).sum::<usize>() + item
     });
 
-    let entries = command_entries_with_groups(groups);
+    let entries = command_entries_with_groups(
+        groups
+            .into_iter()
+            .map(|(section, items)| (section.title().to_string(), items)),
+    );
     let mut palette = action_search_palette(ctx, entries, "Search commands…")
         // Search-only rows arrive after the first keystroke already highlighted a match. Moving
         // this seed with the query makes the palette pick its best match again.

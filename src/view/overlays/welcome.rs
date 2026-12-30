@@ -1441,9 +1441,9 @@ fn setup_stage_modal(ctx: &Context<AppRoot>, tutorial: &TutorialState) -> Elemen
     let description = HStack::new()
         .height(Length::Auto)
         .padding((1, 1, 0, 1))
-        .child(super::settings::setting_description(
+        .child(super::palette::picker_description_text(
             theme,
-            active_row.setting(),
+            active_row.setting().spec().description,
         ));
 
     let prefix = ctx.state.config.input.prefix.label();

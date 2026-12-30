@@ -84,13 +84,44 @@ pub fn lifecycle_epoch(state: &crate::state::State, id: PaneId) -> u64 {
     }
 }
 
+/// End every open and close transition of the current attachment's panes at once.
+///
+/// For a session coming back on screen: what opened or closed while it was away is not happening
+/// now, so its panes are shown as they are rather than animated. Timers already armed for them
+/// find nothing left to do.
+pub(crate) fn finish_pane_transitions(ctx: &mut Context<crate::AppRoot>) -> Update {
+    let mut closed = Vec::new();
+    for pane in ctx
+        .state
+        .current_mut()
+        .workspaces
+        .iter_mut()
+        .flat_map(|workspace| &mut workspace.panes)
+    {
+        if pane.closing {
+            closed.push((pane.id, pane.pty_generation));
+        } else if crate::layout::anim::pane_opening_transition(pane) {
+            pane.opening = false;
+            pane.opening_animation = None;
+            pane.terminal_active = true;
+        }
+    }
+    let epoch = ctx.state.runtime_epoch;
+    closed
+        .into_iter()
+        .fold(Update::none(), |update, (id, generation)| {
+            update.merge(super::prune_closed_pane(ctx, epoch, id, generation))
+        })
+}
+
 /// Arm again, under the current epoch, the open and close transitions of the current attachment's
 /// panes that are still under way.
 ///
 /// Each transition's timers carry the epoch they were armed under, and are dropped when they fire
 /// under another: while their attachment is parked, or after a reconnect gave it a new epoch.
 /// Without fresh ones an opening pane stays hidden and unfocusable, and a closing pane is never
-/// pruned. Call this whenever an attachment becomes current again. Scratch and popup panes need
+/// pruned. Call this whenever an attachment becomes current again, unless
+/// [`finish_pane_transitions`] ends them. Scratch and popup panes need
 /// none of this: their timers carry [`LOCAL_PANE_EPOCH`].
 pub(crate) fn rearm_pane_transitions(
     link: &tui_lipan::Link<crate::Msg>,

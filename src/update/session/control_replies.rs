@@ -126,6 +126,7 @@ fn store_pane_metadata(
         shared
             .pane_scrollback
             .insert((meta.pane_id, meta.generation), meta.scrollback);
+        shared.forget_orphan_exit(meta.pane_id);
     }
     if let Some(pane) = attachment.find_pane_mut(meta.pane_id)
         && pane.pty_generation == meta.generation

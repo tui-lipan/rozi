@@ -716,6 +716,9 @@ fn drain_orphan_output(
             .apply_server_geometry(geometry.cols, geometry.rows, geometry.cell);
     }
     // Nothing here is news: a pane is first seen as it is now.
+    if let Some(code) = shared.take_orphan_exit(shared_pane.pane_id, shared_pane.generation) {
+        pane.terminal.status = ManagedTerminalStatus::Exited(code);
+    }
     if let Some(runtime) = shared.take_orphan_runtime(shared_pane.pane_id, shared_pane.generation) {
         crate::update::session::apply_pane_runtime_state(pane, runtime.agents, runtime.state);
     }

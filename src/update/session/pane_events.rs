@@ -587,14 +587,20 @@ pub(crate) fn exited(
         }
         let hold_on_exit = ctx.state.config.pane.hold_on_exit;
         if let Some(attachment) = ctx.state.background.get_mut(&epoch) {
-            let should_defer = attachment
-                .find_pane_mut(pane_id)
-                .filter(|pane| pane.pty_generation == generation)
-                .map(|pane| {
+            let should_defer = match attachment.find_pane_mut(pane_id) {
+                Some(pane) if pane.pty_generation == generation => {
                     pane.terminal.status = ManagedTerminalStatus::Exited(code);
                     !should_hold_on_exit(hold_on_exit, pane.closing)
-                })
-                .unwrap_or(false);
+                }
+                Some(pane) if pane.pty_generation > generation => false,
+                // The layout that creates this pane waits until its session is on screen again.
+                _ => {
+                    if let Some(shared) = attachment.shared.as_mut() {
+                        shared.hold_orphan_exit(pane_id, generation, code);
+                    }
+                    !should_hold_on_exit(hold_on_exit, false)
+                }
+            };
             if should_defer {
                 attachment
                     .recent_pane_exits

@@ -534,6 +534,8 @@ pub struct SharedSessionState {
     /// The latest runtime of a pane the layout has not created yet, kept like `orphan_geometry`.
     /// The server sends it again only when it changes.
     orphan_runtimes: HashMap<PaneId, (u64, OrphanRuntime)>,
+    /// How a pane the layout has not created yet exited, kept like `orphan_geometry`.
+    orphan_exits: HashMap<PaneId, (u64, i32)>,
     /// Whether a trailing-edge `Msg::FlushLayoutCommit` is already in flight.
     pub layout_commit_scheduled: bool,
     pub pane_scrollback: HashMap<(PaneId, u64), usize>,
@@ -565,6 +567,7 @@ impl SharedSessionState {
             orphan_replay_required: false,
             orphan_geometry: HashMap::new(),
             orphan_runtimes: HashMap::new(),
+            orphan_exits: HashMap::new(),
             layout_commit_scheduled: false,
             pane_scrollback: HashMap::new(),
             orphan_processes: HashMap::new(),
@@ -753,6 +756,27 @@ impl SharedSessionState {
         }
         let (held, runtime) = self.orphan_runtimes.remove(&pane_id)?;
         (held == generation).then_some(runtime)
+    }
+
+    /// Hold the exit of a pane the layout has not created yet.
+    pub(crate) fn hold_orphan_exit(&mut self, pane_id: PaneId, generation: u64, code: i32) {
+        self.orphan_exits.insert(pane_id, (generation, code));
+    }
+
+    /// Drop a held exit: the server announced a new program under this pane id, which may reuse
+    /// the generation too.
+    pub(crate) fn forget_orphan_exit(&mut self, pane_id: PaneId) {
+        self.orphan_exits.remove(&pane_id);
+    }
+
+    /// The held exit code of this pane generation, taken like [`Self::take_orphan_geometry`].
+    pub(crate) fn take_orphan_exit(&mut self, pane_id: PaneId, generation: u64) -> Option<i32> {
+        let (held, _) = *self.orphan_exits.get(&pane_id)?;
+        if held > generation {
+            return None;
+        }
+        let (_, code) = self.orphan_exits.remove(&pane_id)?;
+        (held == generation).then_some(code)
     }
 }
 

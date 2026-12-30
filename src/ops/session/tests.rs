@@ -1923,6 +1923,17 @@ fn switch_back_to_a_session_that_gained_a_pane(
     tui_lipan::TestBackend<crate::AppRoot>,
     crate::layout::shared::SharedLayout,
 ) {
+    switch_back_to_a_session_holding_exits(false, while_parked)
+}
+
+/// [`switch_back_to_a_session_that_gained_a_pane`] with `hold_on_exit` set.
+fn switch_back_to_a_session_holding_exits(
+    hold_on_exit: bool,
+    while_parked: Vec<crate::Msg>,
+) -> (
+    tui_lipan::TestBackend<crate::AppRoot>,
+    crate::layout::shared::SharedLayout,
+) {
     use crate::session::client::SessionClient;
     use crate::state::{Attachment, ConnectionState};
 
@@ -1931,6 +1942,7 @@ fn switch_back_to_a_session_that_gained_a_pane(
     let (other_client, _other_rx) = SessionClient::test_channel();
     let layout = {
         let state = backend.state_mut();
+        state.config.pane.hold_on_exit = hold_on_exit;
         let mut layout = crate::layout::shared::shared_layout_from_state(state, (100, 28));
         let mut added = layout.workspaces[0].panes[0].clone();
         added.pane_id = 2;
@@ -1991,25 +2003,88 @@ fn parked_disconnect() -> crate::Msg {
     }
 }
 
-/// A pane another client added while this session was parked opens when the session comes back:
-/// it finishes its open transition and takes input, rather than staying invisible and unfocusable.
+/// A pane another client added while this session was parked is there when the session comes back,
+/// already open and taking input. One closed meanwhile is gone. Neither animates: it is old news.
 #[test]
 fn a_pane_added_while_parked_opens_when_the_session_returns() {
     crate::test_support::on_large_stack(|| {
-        let (mut backend, _) = switch_back_to_a_session_that_gained_a_pane(Vec::new());
-        // The batch timer runs on the virtual clock; each pane's own timer on the wall clock.
-        backend.advance(std::time::Duration::from_secs(2));
-        backend
-            .settle(std::time::Duration::from_millis(500))
-            .expect("open timers");
-
+        let (backend, mut layout) = switch_back_to_a_session_that_gained_a_pane(Vec::new());
         let pane = crate::pane::lifecycle::find_pane(backend.state(), 2).expect("added pane");
         assert!(
-            !pane.opening && pane.terminal_active,
+            !crate::layout::anim::pane_opening_transition(pane) && pane.terminal_active,
             "opening: {}, terminal_active: {}",
             pane.opening,
             pane.terminal_active
         );
+
+        layout.workspaces[0].panes.retain(|pane| pane.pane_id != 1);
+        let (backend, _) =
+            switch_back_to_a_session_that_gained_a_pane(vec![crate::Msg::SessionLayoutCommitted {
+                epoch: 2,
+                rev: 6,
+                author: 9,
+                layout,
+                live: false,
+            }]);
+        let panes: Vec<_> = backend.state().current().workspaces[0]
+            .panes
+            .iter()
+            .map(|pane| pane.id)
+            .collect();
+        assert_eq!(panes, [2]);
+        assert_eq!(
+            backend.state().animation,
+            crate::layout::anim::GeometryAnimation::None
+        );
+    });
+}
+
+/// A pane that opened and exited while its session was parked never existed here when its exit
+/// arrived. It closes once control returns, like any pane that exits. A new program the server
+/// announced under the same id since is left alone, and `hold_on_exit` keeps the pane, exited.
+#[test]
+fn a_pane_that_opened_and_exited_while_parked_closes_when_control_returns() {
+    use crate::Msg;
+    use tui_lipan::prelude::ManagedTerminalStatus;
+
+    crate::test_support::on_large_stack(|| {
+        for (replaced, hold, left) in [
+            (false, false, None),
+            (true, false, Some(ManagedTerminalStatus::Ready)),
+            (false, true, Some(ManagedTerminalStatus::Exited(3))),
+        ] {
+            let mut while_parked = vec![Msg::SessionExited {
+                epoch: 2,
+                pane_id: 2,
+                local: false,
+                generation: 7,
+                code: 3,
+            }];
+            if replaced {
+                while_parked.push(Msg::SessionPaneMetadata {
+                    epoch: 2,
+                    local: false,
+                    meta: crate::session::protocol::PaneMeta::for_test(2, 7, 1000),
+                    cell_width: 0,
+                    cell_height: 0,
+                });
+            }
+            let (mut backend, _) = switch_back_to_a_session_holding_exits(hold, while_parked);
+            backend
+                .dispatch(Msg::SessionControllerChanged {
+                    epoch: 2,
+                    controller: Some(1),
+                    reason: crate::session::protocol::ControllerChangeReason::Granted,
+                })
+                .expect("the server grants control");
+            let status = |id| {
+                crate::pane::lifecycle::find_pane(backend.state(), id)
+                    .filter(|pane| !pane.closing)
+                    .map(|pane| pane.terminal.status.clone())
+            };
+            assert_eq!(status(2), left, "replaced: {replaced}, hold: {hold}");
+            assert!(status(1).is_some(), "the pane that kept running stays");
+        }
     });
 }
 

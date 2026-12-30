@@ -740,6 +740,7 @@ fn picker_has_unmatched_query(state: &crate::state::State, picker: &SessionPicke
 fn session_picker_palette(ctx: &Context<AppRoot>, picker: &SessionPickerState) -> Element {
     let theme = &ctx.state.theme;
     let query = picker.input.text().trim().to_ascii_lowercase();
+    let links = vocabulary::SessionLinkRows::new(&ctx.state);
     let statuses: Vec<SessionPresence> = picker
         .entries
         .iter()
@@ -808,6 +809,7 @@ fn session_picker_palette(ctx: &Context<AppRoot>, picker: &SessionPickerState) -
                     entry,
                     statuses[index],
                     agents.as_deref(),
+                    links.get(entry),
                 ))),
         ));
     }
@@ -1075,6 +1077,7 @@ fn session_description(
     entry: &crate::session::discovery::DiscoveredSession,
     presence: SessionPresence,
     agents: Option<&str>,
+    links: vocabulary::SessionLinks,
 ) -> String {
     let status = match presence {
         SessionPresence::Lost
@@ -1088,6 +1091,6 @@ fn session_description(
     let others = vocabulary::other_clients(entry, presence);
     vocabulary::fields([
         status,
-        vocabulary::session_facts(entry, agents, others).as_str(),
+        vocabulary::session_facts(entry, agents, others, links).as_str(),
     ])
 }

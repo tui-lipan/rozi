@@ -3,7 +3,7 @@ use tui_lipan::SearchEntry;
 use super::*;
 use crate::control::LinkedPaneRef;
 use crate::msg::LinkedMsg;
-use crate::ops::linked::{PICKER, native_here, session_label, tile_here};
+use crate::ops::linked::{PICKER, native_here, tile_here};
 use crate::pane::id::PaneId;
 
 const UNLINK_HINT: &str = "✓ Linked · Enter to unlink";
@@ -13,12 +13,12 @@ pub(crate) fn picker(ctx: &Context<AppRoot>) -> Element {
     let epoch = state.runtime_epoch;
     let workspace = state.current().active_workspace;
     let mut sources: Vec<_> = state.background.values().collect();
-    sources.sort_by_key(|source| session_label(state, source));
+    sources.sort_by_key(|source| state.linked_session_label(source));
     let groups = sources
         .into_iter()
         .chain(std::iter::once(state.current()))
         .filter_map(|source| {
-            let session = session_label(state, source);
+            let session = state.linked_session_label(source);
             let instance = source.session_instance.as_ref()?;
             let mut rows = Vec::new();
             for (index, workspace) in source.workspaces.iter().enumerate() {

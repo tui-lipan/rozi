@@ -234,14 +234,6 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
         Msg::KeybindingReset(id) => keybindings::keybinding_reset(ctx, id),
         Msg::KeybindingResetPrefix => keybindings::keybinding_reset_prefix(ctx),
         Msg::KeybindingResetModifier => keybindings::keybinding_reset_modifier(ctx),
-        Msg::DialogPrevious => {
-            ctx.focus_prev();
-            Update::full()
-        }
-        Msg::DialogNext => {
-            ctx.focus_next();
-            Update::full()
-        }
         Msg::KeybindingResetAll => keybindings::keybinding_reset_all(ctx),
         Msg::KeybindingResolveConflict(replace) => {
             keybindings::keybinding_resolve_conflict(ctx, replace)

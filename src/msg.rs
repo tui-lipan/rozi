@@ -95,8 +95,6 @@ pub enum Msg {
     NativePaneUpdated,
     #[cfg(all(unix, feature = "native-pane"))]
     NativePaneActivity(crate::session::protocol::PaneRef, Option<KeyMods>),
-    DialogPrevious,
-    DialogNext,
     CommandLinkReady(CommandLink<Msg>),
     /// Capture the UI after the invoking picker has finished closing.
     UiScreenshotFrameReady,

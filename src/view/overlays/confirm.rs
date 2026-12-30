@@ -56,18 +56,11 @@ pub(super) fn dialog_button_row(
         .height(Length::Auto)
         .padding((0, 1, 1, 1))
         .justify(Justify::End);
-    // These modals trap Tab on the answers. Use that same ring for the letter shortcuts
-    // and modified arrows. The group handles plain arrows and Home/End.
     let close = close.clone();
     let actions = overlay_action_keys(actions);
     let shortcuts = ctx.link().key_handler(move |key| match key.code {
-        KeyCode::Left | KeyCode::Right if key.mods.is_empty() => None,
         KeyCode::Esc => Some(close.clone()),
-        _ => matching_action(&actions, key).or(match key.code {
-            KeyCode::Left | KeyCode::Char('h') => Some(Msg::DialogPrevious),
-            KeyCode::Right | KeyCode::Char('l') => Some(Msg::DialogNext),
-            _ => None,
-        }),
+        _ => matching_action(&actions, key),
     });
     for (index, button) in buttons.iter().enumerate() {
         let answer = button.answer.clone();
@@ -92,7 +85,13 @@ pub(super) fn dialog_button_row(
             key,
         ));
     }
-    row.focus_group(FocusGroup::horizontal().wrap(true).single_tab_stop(false))
+    row.focus_group(
+        FocusGroup::horizontal()
+            .wrap(true)
+            .single_tab_stop(false)
+            .previous_keys("h".parse().expect("built-in overlay key parses"))
+            .next_keys("l".parse().expect("built-in overlay key parses")),
+    )
 }
 
 /// What the dialog has to say for itself, on the line above the answers. The scrollable and

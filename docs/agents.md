@@ -666,7 +666,9 @@ a reply needs, so its requests are answered from its terminal; allow it with
 
 `--now` types the request in at once, even while the agent works or answers another request, for
 agents that take typed input mid-turn as a follow-up, such as Claude Code, Codex, and Antigravity.
-It is refused with `agent-blocked` while the agent shows a dialog, but not at a usage limit, and
+In JSON from `agents list`, `agents list --all` and `agents get`, `follow_ups` tells you whether
+the session’s agent definition supports this. A missing field means support is unknown.
+`--now` is refused with `agent-blocked` while the agent shows a dialog, but not at a usage limit, and
 with `conflict` while someone is typing into its pane, while Claude Code's or Codex's prompt holds
 unsent text, or once four requests were typed in while it answers another. A request typed in while
 the agent was busy is answered once the agent has stayed stopped for two seconds, so a follow-up

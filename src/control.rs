@@ -1560,6 +1560,9 @@ pub struct AgentInfo {
     /// [`crate::session::protocol::AgentRecord::helper`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub helper: bool,
+    /// Whether the agent accepts mid-turn input, according to the server's definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_ups: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cwd: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -2523,6 +2526,9 @@ pub struct AgentLocationSpec {
 #[cfg_attr(feature = "schema-gen", derive(schemars::JsonSchema))]
 pub struct GlobalAgentInfo {
     pub location: AgentLocationSpec,
+    /// Whether the agent accepts mid-turn input, according to the server's definition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follow_ups: Option<bool>,
     /// The agent's name (`Codex`, `Claude Code`). Several runs of one program share it.
     pub label: String,
     /// What the agent works on, when it named its work.

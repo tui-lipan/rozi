@@ -2838,6 +2838,7 @@ fn monitored_agent(
         held: 0,
         awaiting: 0,
         helper: false,
+        follow_ups: None,
         seen: None,
         changed_at: 0,
         handle: None,

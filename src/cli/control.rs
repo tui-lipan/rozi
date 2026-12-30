@@ -2160,6 +2160,7 @@ mod tests {
                 held: 0,
                 awaiting: 0,
                 helper: false,
+                follow_ups: None,
                 seen: None,
                 source: AgentAuthority::Published,
                 handle: Some("codex-1".into()),

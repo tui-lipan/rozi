@@ -732,6 +732,7 @@ impl AgentScratch {
                 held: tracked.held,
                 awaiting: tracked.awaiting,
                 helper: tracked.helper,
+                follow_ups: None,
                 request_task: tracked.request_task.clone(),
                 task_updated_at_unix_ms: tracked.task_updated_at_unix_ms,
                 handle: tracked.handle.clone(),
@@ -1332,11 +1333,20 @@ impl SessionServer {
         let Some(pane) = self.pane(owner, pane_id) else {
             return Vec::new();
         };
-        pane.agent.records(protocol::PaneRef {
+        let mut records = pane.agent.records(protocol::PaneRef {
             session_instance: self.instance_id.clone(),
             pane_id,
             generation: pane.generation,
-        })
+        });
+        for record in &mut records {
+            let tracked = &pane.agent.references[&record.reference.slot];
+            record.follow_ups = self
+                .settings
+                .agents
+                .by_id(&tracked.identity)
+                .map(|agent| agent.follow_ups);
+        }
+        records
     }
 
     /// Mark finished runs of `reference` as looked at, returning the resulting `(seen, noticed)`
@@ -2564,7 +2574,12 @@ impl SessionServer {
         if resume_ended {
             pane.agent.retained_resume = None;
         }
-        if next == pane.runtime {
+        // A catalog reload clears references even when a hook or published row stays
+        // unchanged. Rebuild and broadcast its record with the new follow-up setting.
+        let needs_records = pane.agent.references.is_empty()
+            && (next.integration.is_some()
+                || next.rows.iter().any(protocol::PublishedRow::is_agent));
+        if next == pane.runtime && !needs_records {
             let snapshot_resume_changed =
                 saved_resume.is_some_and(|saved| saved != super::resurrect::resume_target(pane));
             if resume_ended || snapshot_resume_changed {

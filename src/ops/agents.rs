@@ -234,6 +234,7 @@ pub(crate) fn overview(state: &crate::state::State) -> Vec<crate::control::Globa
                     row: slot,
                 },
                 label: row.agent,
+                follow_ups: row.follow_ups,
                 task: row.task,
                 state: state_word,
                 unseen: row.finished_unseen,
@@ -628,6 +629,7 @@ mod tests {
                 held: 0,
                 awaiting: 0,
                 helper: false,
+                follow_ups: None,
                 seen: None,
                 changed_at: 0,
                 handle: None,
@@ -656,6 +658,13 @@ mod tests {
         assert_eq!(overview.len(), 1);
         assert_eq!(overview[0].location.host.as_deref(), Some("workbox"));
         assert_eq!(overview[0].state, "blocked");
+        // An older server did not report this. The local Codex definition must not fill it in.
+        assert!(
+            serde_json::to_value(&overview[0])
+                .unwrap()
+                .get("follow_ups")
+                .is_none()
+        );
         assert_eq!(
             overview[0].reason.as_deref(),
             Some("Usage limit reached · resets 2pm")
@@ -764,6 +773,7 @@ mod tests {
             held: 0,
             awaiting: 0,
             helper: false,
+            follow_ups: None,
             seen: Some(1),
             changed_at: 0,
             handle: None,
@@ -1031,6 +1041,7 @@ mod tests {
                     held: 0,
                     awaiting: 0,
                     helper: false,
+                    follow_ups: None,
                     seen: None,
                     changed_at: 0,
                     handle: None,
@@ -1075,6 +1086,7 @@ mod tests {
                         held: 0,
                         awaiting: 0,
                         helper: false,
+                        follow_ups: None,
                         seen: None,
                         changed_at: 0,
                         handle: None,
@@ -1122,6 +1134,7 @@ mod tests {
             held: 0,
             awaiting: 0,
             helper: false,
+            follow_ups: None,
             seen: None,
             changed_at: 0,
             handle: None,
@@ -1508,6 +1521,7 @@ mod tests {
                 held: 0,
                 awaiting: 0,
                 helper: false,
+                follow_ups: None,
                 seen: None,
                 changed_at: 0,
                 handle: None,
@@ -1576,6 +1590,7 @@ mod tests {
                     held: 0,
                     awaiting: 0,
                     helper: false,
+                    follow_ups: None,
                     seen: None,
                     changed_at: 0,
                     handle: None,
@@ -2036,6 +2051,7 @@ mod tests {
                         held: 0,
                         awaiting: 0,
                         helper: false,
+                        follow_ups: None,
                         seen: None,
                         changed_at: 0,
                         handle: None,

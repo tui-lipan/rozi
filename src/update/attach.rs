@@ -349,6 +349,7 @@ mod tests {
             held: 0,
             awaiting: 0,
             helper: false,
+            follow_ups: None,
             seen: None,
             request_task: None,
             task_updated_at_unix_ms: None,

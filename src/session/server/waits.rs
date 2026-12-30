@@ -809,12 +809,7 @@ impl SessionServer {
         pane_id: PaneId,
         pane: &ServerPane,
     ) -> Vec<protocol::AgentRuntime> {
-        let pane_ref = protocol::PaneRef {
-            session_instance: self.instance_id.clone(),
-            pane_id,
-            generation: pane.generation,
-        };
-        protocol::effective_agent_runtimes(&pane.runtime, &pane.agent.records(pane_ref))
+        protocol::effective_agent_runtimes(&pane.runtime, &self.agent_records(None, pane_id))
     }
 }
 

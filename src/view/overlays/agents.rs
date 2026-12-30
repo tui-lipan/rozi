@@ -450,6 +450,7 @@ mod tests {
             finished_unseen: false,
             awaited_replies: None,
             helper: false,
+            follow_ups: None,
             elapsed: Some(std::time::Duration::from_secs(240)),
             project: Some("api".into()),
             branch: Some("fix-login".into()),

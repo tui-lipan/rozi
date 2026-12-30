@@ -18,7 +18,7 @@ pub(crate) fn can_tear_off_pane(state: &State, id: PaneId) -> bool {
     if !active
         .panes
         .iter()
-        .any(|pane| pane.id == id && !pane.closing)
+        .any(|pane| pane.id == id && !pane.closing && pane.linked.is_none())
     {
         return false;
     }
@@ -247,6 +247,7 @@ pub(crate) fn can_tear_off_workspace(state: &State, index: usize) -> bool {
         && !state.scratch_visible
         && index < attachment.workspaces.len()
         && populated(index)
+        && !attachment.workspaces[index].has_linked_panes()
         && (0..attachment.workspaces.len()).any(|slot| slot != index && populated(slot))
 }
 
@@ -406,6 +407,7 @@ pub(crate) fn can_return_workspace(state: &State, index: usize) -> bool {
         && state.current().session_attached
         && !state.scratch_visible
         && state.shows_workspace(index)
+        && !state.current().workspaces[index].has_linked_panes()
 }
 
 /// Give workspace `index` of this detached window, with its panes, to the main window. A window
@@ -593,6 +595,36 @@ mod tests {
 
     use super::*;
     use crate::state::Pane;
+
+    #[test]
+    fn only_native_panes_can_leave_a_window_that_has_links() {
+        let mut state = State::new(crate::config::Config::default(), Theme::default());
+        let (client, _messages) = crate::session::client::SessionClient::test_channel();
+        let session = state.current_mut();
+        session.session_name = Some("demo".into());
+        session.session_attached = true;
+        session.session_client = Some(client);
+        session.workspaces[0]
+            .panes
+            .push(Pane::new(2, 100, FloatRect::default()));
+        session.workspaces[1]
+            .panes
+            .push(Pane::new(3, 100, FloatRect::default()));
+        assert!(can_tear_off_workspace(&state, 0));
+        state.current_mut().workspaces[0].panes[1].linked = Some(crate::control::LinkedPaneRef {
+            session_instance: crate::session::protocol::SessionInstanceId::for_test("source"),
+            pane_id: 1,
+            generation: 1,
+            launch: 7,
+        });
+        assert!(!can_tear_off_workspace(&state, 0));
+        assert!(!can_tear_off_pane(&state, 2));
+        assert!(can_tear_off_pane(&state, 1));
+        assert!(can_tear_off_workspace(&state, 1));
+        state.desktop_window = Some(8);
+        state.current_mut().workspaces[0].window = Some(8);
+        assert!(!can_return_workspace(&state, 0));
+    }
 
     #[test]
     fn can_tear_off_requires_attached_controller_and_remaining_pane() {

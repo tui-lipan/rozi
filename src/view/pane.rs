@@ -1670,7 +1670,7 @@ pub(crate) fn pane_element(
     if copy_cursor.is_some() {
         // Copy mode controls the selection: its anchored range, or none while only the cursor
         // moves, since the caret already marks that cell.
-        terminal_widget = terminal_widget.selection(copy_mode_selection(ctx, id));
+        terminal_widget = terminal_widget.selection(copy_mode_selection(ctx, content));
         if terminal_ready || ctx.cell_size().is_some() {
             // Mouse selection uses the live terminal. A host can also select retained text in
             // an inactive pane while copy mode owns its caret.
@@ -2752,15 +2752,17 @@ fn aligned_junction_targets(targets: &[ResizeJunctionTarget], along: f32) -> Vec
 
 /// Controlled selection for the copy-mode target pane: anchor→cursor inclusive (matching copy
 /// extraction), or none before an anchor is set.
-fn copy_mode_selection(ctx: &Context<AppRoot>, id: PaneId) -> Option<TerminalSelection> {
+fn copy_mode_selection(
+    ctx: &Context<AppRoot>,
+    content: PaneContent<'_>,
+) -> Option<TerminalSelection> {
+    let id = content.tile.id;
     let copy = ctx
         .state
         .copy_mode
         .as_ref()
         .filter(|copy| copy.target == id)?;
-    let total = crate::pane::lifecycle::find_pane(&ctx.state, id)
-        .map(|pane| pane.terminal.total_scrollback_rows())
-        .unwrap_or(0);
+    let total = content.pane.terminal.total_scrollback_rows();
     let selection = copy.navigation.selection(total)?;
     Some(selection_for_render(&selection))
 }

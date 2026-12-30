@@ -235,6 +235,10 @@ This changes the program's size for everyone viewing it. Hiding the tile gives t
 Choose **Go to linked pane source** to visit the original. Closing a linked tile removes it
 from this workspace and forgets the link. The original stays open.
 
+Each desktop window has its own connections. To move a workspace to another window, hide
+its linked tiles first with `rozi linked hide`. In the new window, open the source sessions
+and choose **Show linked panes here**.
+
 The client remembers your links between launches. Open the source sessions again and choose
 **Show linked panes here** to place the remembered set in the active workspace. A link only
 works with the original launch, even if a new pane gets the same number.

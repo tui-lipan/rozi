@@ -99,6 +99,27 @@ pub(crate) fn input_screen(state: &State, id: PaneId, local: bool) -> Option<&Pa
     }
 }
 
+/// Resolve visible pane IDs for commands that operate on terminal content, keeping the
+/// tile's own ID for focus, selections, and search results.
+pub(crate) fn pane_screen(state: &State, id: PaneId) -> Option<&Pane> {
+    input_screen(state, id, pane_is_local(state, id))
+}
+
+pub(crate) fn pane_screen_mut(state: &mut State, id: PaneId) -> Option<&mut Pane> {
+    let local = pane_is_local(state, id);
+    input_screen_mut(state, id, local)
+}
+
+fn input_screen_mut(state: &mut State, id: PaneId, local: bool) -> Option<&mut Pane> {
+    if let Some(link) = linked_tile(state, id, local) {
+        let (epoch, _, pane) = state.linked_screen(link).ok()?;
+        let source = pane.id;
+        state.attachment_for_epoch_mut(epoch)?.find_pane_mut(source)
+    } else {
+        find_pane_in_namespace_mut(state, id, local)
+    }
+}
+
 /// Never authorize a linked tile using the foreground session's permissions or client.
 pub(crate) fn linked_client(
     state: &State,
@@ -664,17 +685,7 @@ pub(crate) fn scroll_pane_in_namespace(
     offset: usize,
 ) -> Update {
     let acknowledged = crate::ops::focus::acknowledge_pane_input(&mut ctx.state, id);
-    let pane = if let Some(link) = linked_tile(&ctx.state, id, local) {
-        let Ok((epoch, _, pane)) = ctx.state.linked_screen(link) else {
-            return Update::none();
-        };
-        let pane_id = pane.id;
-        ctx.state
-            .attachment_for_epoch_mut(epoch)
-            .and_then(|source| source.find_pane_mut(pane_id))
-    } else {
-        find_pane_in_namespace_mut(&mut ctx.state, id, local)
-    };
+    let pane = input_screen_mut(&mut ctx.state, id, local);
     let scrolled = pane.is_some_and(|pane| pane.terminal.set_scrollback(offset));
     finish_pane_scroll(ctx, id, offset, acknowledged, scrolled)
 }

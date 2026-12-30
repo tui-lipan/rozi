@@ -55,6 +55,15 @@ impl LinkedWorkspace {
     }
 }
 
+impl super::Workspace {
+    /// Another window has its own attachments and cannot resolve this client's tile IDs.
+    pub(crate) fn has_linked_panes(&self) -> bool {
+        self.panes
+            .iter()
+            .any(|pane| !pane.closing && pane.linked.is_some())
+    }
+}
+
 impl State {
     /// Resolve by server instance and launch, including deferred closes and layout changes
     /// on parked sessions. A duplicate attachment is ambiguous, even if it has the same pane id.
@@ -90,11 +99,7 @@ impl State {
     }
 
     pub(crate) fn has_linked_panes(&self) -> bool {
-        self.current()
-            .active_workspace_ref()
-            .panes
-            .iter()
-            .any(|p| !p.closing && p.linked.is_some())
+        self.current().active_workspace_ref().has_linked_panes()
     }
 
     fn visible_link_tiles(&self) -> impl Iterator<Item = (PaneId, &LinkedPaneRef)> {

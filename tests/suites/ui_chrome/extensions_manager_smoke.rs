@@ -1207,10 +1207,10 @@ fn extensions_manager_shows_each_extension_in_the_right_tab() {
         };
         assert_eq!(tab(&backend), rozi::state::ExtensionsTab::All);
         backend.state_mut().config.nerd_icons = false;
-        backend.state_mut().extensions.as_mut().unwrap().entries = vec![
-            installed_info("catalog-owned"),
-            installed_info("local-source"),
-        ];
+        let mut owned = installed_info("catalog-owned");
+        owned.description = Some("Installed manifest description".into());
+        backend.state_mut().extensions.as_mut().unwrap().entries =
+            vec![owned, installed_info("local-source")];
         load_catalog(
             &mut backend,
             serde_json::json!([
@@ -1234,8 +1234,21 @@ fn extensions_manager_shows_each_extension_in_the_right_tab() {
             all.contains("catalog-owned") && !all.contains("Owned fixture"),
             "{all}"
         );
+        let catalog_description = "Catalog lifecycle fixture";
+        assert!(
+            all.split_once("local-source")
+                .is_some_and(|(rows, footer)| !rows.contains(catalog_description)
+                    && footer.contains(catalog_description)),
+            "{all}"
+        );
 
         press(&mut backend, KeyCode::Down);
+        let selected = frame(&mut backend);
+        assert!(
+            selected.contains("Installed manifest description")
+                && !selected.contains(catalog_description),
+            "{selected}"
+        );
         press(&mut backend, KeyCode::Enter);
         let installed_report = frame(&mut backend);
         assert!(
@@ -1249,15 +1262,25 @@ fn extensions_manager_shows_each_extension_in_the_right_tab() {
         assert_eq!(tab(&backend), rozi::state::ExtensionsTab::Installed);
         let installed = frame(&mut backend);
         assert!(
-            installed.contains("catalog-owned") && !installed.contains("Fresh fixture"),
+            installed.contains("catalog-owned")
+                && installed.contains("Installed manifest description")
+                && !installed.contains("Fresh fixture"),
             "{installed}"
+        );
+        press(&mut backend, KeyCode::Down);
+        let undescribed = frame(&mut backend);
+        assert!(
+            !undescribed.contains("Installed manifest description"),
+            "{undescribed}"
         );
 
         press(&mut backend, KeyCode::Tab);
         assert_eq!(tab(&backend), rozi::state::ExtensionsTab::Available);
         let available = frame(&mut backend);
         assert!(
-            available.contains("Fresh fixture ✓") && !available.contains("catalog-owned"),
+            available.contains("Fresh fixture ✓")
+                && available.contains(catalog_description)
+                && !available.contains("catalog-owned"),
             "{available}"
         );
         for character in "owned".chars() {
@@ -1265,7 +1288,9 @@ fn extensions_manager_shows_each_extension_in_the_right_tab() {
         }
         let searching = frame(&mut backend);
         assert!(
-            searching.contains("0/1") && searching.contains("No matches"),
+            searching.contains("0/1")
+                && searching.contains("No matches")
+                && !searching.contains(catalog_description),
             "{searching}"
         );
         for _ in 0.."owned".len() {

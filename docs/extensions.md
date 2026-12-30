@@ -58,6 +58,7 @@ and command IDs so you can review which links it handles before installation.
 
 Open **Extensions…** from the command palette and switch to **Available** to browse the public
 catalog. **All** opens by default and includes both available and installed extensions.
+When there’s room, each tab shows the highlighted extension’s description below the list.
 
 The [public index](https://github.com/tui-lipan/rozi-extension-index) lists GitHub repositories with
 the `rozi-extension` topic at an exact commit. A shield beside the name (✓ with Nerd Fonts off)

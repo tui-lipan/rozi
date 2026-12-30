@@ -2,6 +2,8 @@ use super::*;
 use tui_lipan::{ContentFormatter, FormatInput, FormattedBlock, FormattedDocument, FormattedLine};
 
 const EXTENSIONS_WIDTH: u16 = 84;
+// Frame, search, divider, tabs, spacer and hints.
+const EXTENSIONS_CHROME_ROWS: u16 = 8;
 const EXTENSION_DETAIL_WIDTH: u16 = 76;
 /// Columns a report line can use: the modal less its border, the document's own horizontal
 /// padding, and its scrollbar column.
@@ -53,9 +55,16 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
     );
     let selected_index =
         current.and_then(|row| targets.iter().position(|target| *target == Some(row)));
-    let selected_installed = match current {
-        Some(ExtensionPickerRow::Installed(index)) => state.entries.get(index),
-        _ => None,
+    let (selected_installed, description) = match current {
+        Some(ExtensionPickerRow::Installed(index)) => {
+            let entry = &state.entries[index];
+            (Some(entry), entry.description.as_deref())
+        }
+        Some(ExtensionPickerRow::Catalog(index)) => (
+            None,
+            Some(state.catalog_entries[index].description.as_str()),
+        ),
+        None => (None, None),
     };
     let row_armed = selected_installed.is_some_and(|entry| armed == Some(entry.path.as_str()));
     let activate = if state.tab == ExtensionsTab::Installed {
@@ -80,7 +89,13 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
 
     let targets: Arc<[Option<ExtensionPickerRow>]> = targets.into();
     let select_targets = targets.clone();
-    let list_rows = list_rows(ctx, targets.len());
+    let (list_rows, description) = super::palette::picker_list_layout(
+        ctx,
+        EXTENSIONS_WIDTH,
+        EXTENSIONS_CHROME_ROWS,
+        targets.len(),
+        description,
+    );
     let page = isize::from(i16::try_from(list_rows.saturating_sub(1).max(1)).unwrap_or(i16::MAX));
     let keys = key_handler(ctx, state.tab, targets, selected_index, page, &actions);
     let search = Input::bound(&state.query)
@@ -155,6 +170,9 @@ pub(crate) fn extensions_overlay(ctx: &Context<AppRoot>) -> Element {
         .child(Spacer::new().height(Length::Px(1)));
     if show_list {
         body = body.child(list);
+        if let Some(description) = description {
+            body = body.child(description);
+        }
     }
     if let Some(status) = catalog_status(ctx, state) {
         body = body.child(status);
@@ -341,23 +359,16 @@ fn catalog_row(ctx: &Context<AppRoot>, entry: &crate::extension_catalog::Catalog
     } else {
         &theme.primary
     });
-    let description = match reason.as_deref() {
-        Some(reason) => reason,
-        None => entry.description.lines().next().unwrap_or_default(),
-    };
-    picker_row(
-        extension_label(ctx, &entry.title, style, entry.is_trusted()),
-        fit_description(
-            &entry.title,
-            description,
-            extension_row_width(entry.is_trusted()),
+    let trusted = entry.is_trusted();
+    let label = extension_label(ctx, &entry.title, style, trusted);
+    match reason {
+        Some(reason) => picker_row(
+            label,
+            fit_description(&entry.title, &reason, extension_row_width(trusted)),
+            Style::new().fg(theme.status.warning),
         ),
-        if reason.is_some() {
-            Style::new().fg(theme.status.warning)
-        } else {
-            fg_only(&theme.muted)
-        },
-    )
+        None => ListItem::from_spans(label),
+    }
 }
 
 /// `update` on a row a check found a newer revision for, otherwise `check`, which asks every Git
@@ -480,15 +491,6 @@ fn installed_actions(
             armed,
         ),
     ]
-}
-
-fn list_rows(ctx: &Context<AppRoot>, rows: usize) -> u16 {
-    // Frame border, search, divider, tabs, and spacer above; status, hints, and border below.
-    const CHROME_ROWS: u16 = 8;
-    let cap = (ctx.viewport().h * ACTION_PALETTE_MAX_HEIGHT_PERCENT / 100)
-        .saturating_sub(CHROME_ROWS)
-        .max(3);
-    u16::try_from(rows).unwrap_or(u16::MAX).clamp(1, cap)
 }
 
 /// Keys for the search field, which keeps focus: the arrows and Page keys move the selection,

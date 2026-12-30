@@ -2013,6 +2013,98 @@ fn a_pane_added_while_parked_opens_when_the_session_returns() {
     });
 }
 
+/// A pane whose neighbours closed while its session was parked is drawn larger as soon as the
+/// session returns, before the server answers the request for layout control. The widget reports
+/// that size once, so its program must get it when control arrives rather than the size it had.
+#[test]
+fn a_pane_that_grew_while_parked_resizes_its_program_once_control_returns() {
+    use crate::Msg;
+    use crate::session::client::{ClientOutbound, SessionClient};
+    use crate::session::protocol::{ClientMessage, ControllerChangeReason};
+    use crate::state::{Attachment, ConnectionState};
+
+    crate::test_support::on_large_stack(|| {
+        let mut backend = tui_lipan::TestBackend::new(crate::AppRoot::default());
+        backend.set_viewport(tui_lipan::prelude::Rect {
+            x: 0,
+            y: 0,
+            w: 100,
+            h: 28,
+        });
+        let (dev_client, sent) = SessionClient::test_channel();
+        {
+            let state = backend.state_mut();
+            state.config.animations.enabled = false;
+            state.config.pane = crate::config::PaneConfig::default();
+            state.config.pane.resize_debounce_ms = 0;
+            // The same terminal arranged this session before, so nothing moves when control returns.
+            let canvas = (100, 27);
+            let layout = crate::layout::shared::shared_layout_from_state(state, canvas);
+
+            let dev = state.current_mut();
+            dev.session_name = Some("dev".into());
+            dev.session_attached = true;
+            dev.connection = ConnectionState::Connected;
+            dev.session_client = Some(dev_client);
+            dev.pending_session_attach = None;
+            // The size the pane had beside the neighbour that is gone now.
+            dev.workspaces[0].panes[0]
+                .terminal
+                .apply_server_resize(38, 11);
+            let mut shared = SharedSessionState::new(1);
+            shared.canonical_canvas = Some(canvas);
+            shared.last_committed_layout = Some(layout);
+            dev.shared = Some(shared);
+
+            let mut other = Attachment::new();
+            other.session_name = Some("other".into());
+            other.session_attached = true;
+            other.connection = ConnectionState::Connected;
+            other.session_client = Some(SessionClient::test_channel().0);
+            state.park_current(2, other);
+            state.runtime_epoch = 1;
+            state.current_mut().epoch = 1;
+            state.session_picker = Some(SessionPickerState::new(vec![session_row("dev", None)]));
+            state.show_session_picker = true;
+        }
+        backend.render();
+        backend
+            .dispatch(Msg::SessionPickerActivate(0))
+            .expect("switch back to the parked session");
+        backend.render();
+        backend
+            .settle(std::time::Duration::from_millis(100))
+            .expect("the first frame's reports");
+
+        let sizes = || -> Vec<(u16, u16)> {
+            sent.try_iter()
+                .filter_map(|message| match message {
+                    ClientOutbound::Control(ClientMessage::Resize {
+                        pane_id: 1,
+                        cols,
+                        rows,
+                        ..
+                    }) => Some((cols, rows)),
+                    _ => None,
+                })
+                .collect()
+        };
+        assert_eq!(sizes(), [], "a client without control must not size panes");
+
+        backend
+            .dispatch(Msg::SessionControllerChanged {
+                epoch: 2,
+                controller: Some(1),
+                reason: ControllerChangeReason::Granted,
+            })
+            .expect("the server grants control");
+        backend
+            .settle(std::time::Duration::from_millis(100))
+            .expect("reports after the grant");
+        assert_eq!(sizes(), [(98, 23)]);
+    });
+}
+
 /// A parked session that lost its transport learns its layout again from the reconnect, which
 /// carries the pane metadata the layout it missed while parked needs and no longer has.
 #[test]

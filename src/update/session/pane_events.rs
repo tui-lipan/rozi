@@ -465,6 +465,14 @@ pub(super) fn apply_or_hold_geometry(
     geometry: crate::state::PaneGeometry,
 ) -> bool {
     let redraw = attachment.path_family.prompt_redraw_on_resize();
+    // Another client arranges this pane and has sized it since this one last drew it.
+    if attachment
+        .shared
+        .as_ref()
+        .is_some_and(|shared| shared.controller.is_some() && !shared.is_controller())
+    {
+        attachment.pending_resizes.remove(&(false, pane_id));
+    }
     match attachment.find_pane_mut(pane_id) {
         Some(pane) if pane.pty_generation == generation => {
             pane.terminal.set_prompt_redraw_on_resize(redraw);

@@ -953,6 +953,27 @@ fn follower_resize_is_suppressed_and_controller_resize_debounces() {
             resizes(&follower_rx).is_empty(),
             "a follower must not forward pane resizes"
         );
+        // The size waits for control, unless the client in control sizes the pane meanwhile.
+        let held = |backend: &TestBackend<AppRoot>| {
+            let current = backend.state().current();
+            current.pending_resizes.get(&(false, 1)).copied()
+        };
+        assert_eq!(held(&backend), Some((40, 12)));
+        let generation = crate::pane::lifecycle::find_pane(backend.state(), 1)
+            .expect("pane")
+            .pty_generation;
+        backend
+            .dispatch(Msg::SessionResized {
+                epoch: 0,
+                pane_id: 1,
+                local: false,
+                generation,
+                cols: 52,
+                rows: 14,
+                cell: None,
+            })
+            .expect("dispatch the controller's resize");
+        assert_eq!(held(&backend), None);
 
         // Controller: rapid resizes coalesce; the flush sends only the latest size.
         let mut backend = TestBackend::new(AppRoot::default());
@@ -1164,6 +1185,18 @@ fn follower_resize_is_suppressed_and_controller_resize_debounces() {
             Some(&parked_size),
             "foreground follower retains geometry until control returns"
         );
+        // The restored view reports the size it draws, which replaces the one from before parking.
+        backend
+            .settle(std::time::Duration::from_millis(50))
+            .expect("restored view reports its size");
+        let drawn_size = *backend
+            .state()
+            .current()
+            .pending_resizes
+            .get(&(false, 1))
+            .expect("the drawn size waits for control");
+        assert_ne!(drawn_size, parked_size);
+        assert!(resizes(&parked_rx).is_empty());
         backend
             .dispatch(Msg::SessionControllerChanged {
                 epoch: 7,
@@ -1173,8 +1206,8 @@ fn follower_resize_is_suppressed_and_controller_resize_debounces() {
             .expect("dispatch control reacquisition");
         assert_eq!(
             resizes(&parked_rx),
-            vec![parked_size],
-            "parked geometry reaches the PTY after foreground control returns"
+            vec![drawn_size],
+            "held geometry reaches the PTY after foreground control returns"
         );
     });
 }
@@ -1192,17 +1225,40 @@ fn gaining_control_publishes_this_clients_cells_for_an_unchanged_grid() {
     crate::test_support::on_large_stack(|| {
         let mut backend = TestBackend::new(AppRoot::default());
         let (client, rx) = SessionClient::test_channel();
-        let (pane_id, size) = {
+        let pane_id = {
             let state = backend.state_mut();
             state.runtime_epoch = 7;
             state.current_mut().session_client = Some(client);
             let mut shared = SharedSessionState::new(1);
             shared.controller = Some(2);
             state.current_mut().shared = Some(shared);
-            let pane_id = state.current().focused_pane.expect("focused pane");
-            let pane = crate::pane::lifecycle::find_pane_mut(state, pane_id).expect("pane");
-            (pane_id, (pane.terminal.cols, pane.terminal.rows))
+            state.current().focused_pane.expect("focused pane")
         };
+        // The controller's grid for the pane is the one this client draws.
+        backend.render();
+        backend
+            .settle(std::time::Duration::from_millis(50))
+            .expect("first frame");
+        let size = *backend
+            .state()
+            .current()
+            .pending_resizes
+            .get(&(false, pane_id))
+            .expect("drawn size");
+        let generation = crate::pane::lifecycle::find_pane(backend.state(), pane_id)
+            .expect("pane")
+            .pty_generation;
+        backend
+            .dispatch(Msg::SessionResized {
+                epoch: 7,
+                pane_id,
+                local: false,
+                generation,
+                cols: size.0,
+                rows: size.1,
+                cell: None,
+            })
+            .expect("dispatch the controller's resize");
         assert!(backend.state().current().pending_resizes.is_empty());
 
         backend

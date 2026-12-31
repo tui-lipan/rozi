@@ -77,8 +77,11 @@ Run the full suite with `python3 tools/test`. On Linux it runs independent test 
 Cargo doctests in parallel. With eight or more available CPUs, it also splits the library
 tests into four non-overlapping groups. The output shows the command to rerun each group.
 
-Other platforms and runs with `RUST_TEST_THREADS` set use `cargo test --no-fail-fast`.
+Local runs outside Linux and runs with `RUST_TEST_THREADS` set use `cargo test --no-fail-fast`.
 Set `RUST_TEST_THREADS` if you rely on a custom runner defined in Cargo configuration.
+
+In CI, Windows overlaps the slow PowerShell startup probes with the library tests. On macOS,
+only Git unit tests and selected headless UI suites run alongside the serial PTY tests.
 
 For per-test process isolation, [cargo-nextest](https://nexte.st) users can run
 `cargo nextest run` separately. It skips doctests.

@@ -87,11 +87,8 @@ jobs:
         with:
           toolchain: "1.96"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
-      - name: Limit concurrent PTY use on macOS
-        if: runner.os == 'macOS'
-        run: echo "RUST_TEST_THREADS=1" >> "$GITHUB_ENV"
       - name: Native replay, real shell reattachment and server restoration
-        run: cargo test --locked --no-fail-fast --features native-engine --lib --test session_suite --test session_resurrect_e2e --test session_resurrect_e2e_windows
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -X utf8 tools/test --locked --native-history
 
   # Keep lint and release checks off the test matrix's critical path. Both matrices feed
   # the required check so a lint failure still leaves all test results available.
@@ -150,23 +147,10 @@ jobs:
       # This includes extension argv/path probes and service child/grandchild termination tests;
       # keep it native rather than replacing the matrix with cross-compilation.
       #
-      # `--no-fail-fast` because cargo otherwise stops at the first test *binary* that fails, and
-      # this matrix exists to find what only breaks on one platform. A queue of macOS and Windows
-      # failures once sat behind a single failing target, revealed one per push as each fix exposed
-      # the next: five rounds of CI to learn what one run could have said. Individual tests inside a
-      # binary are already all reported; this extends that to the targets.
-      - name: Test on Linux (including native process integration)
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: python3 tools/test --locked
-      - name: Test on Windows (including native process integration)
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        run: cargo test --locked --no-fail-fast
-      # Parallel PTY-heavy tests on macOS intermittently fail in openpty with ENXIO.
-      - name: Test on macOS (including native process integration)
-        if: ${{ !cancelled() && runner.os == 'macOS' }}
-        env:
-          RUST_TEST_THREADS: '1'
-        run: cargo test --locked --no-fail-fast
+      # Run every test binary even after a failure so one run reveals all platform failures.
+      - name: Test (including native process integration)
+        if: ${{ !cancelled() }}
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -X utf8 tools/test --locked
 
   generated:
     name: schemas and dialog gallery

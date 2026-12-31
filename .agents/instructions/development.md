@@ -53,7 +53,8 @@ leave a session server running. It builds in `target/lipan`, about a minute the 
 Use [ci.yml](../../.github/workflows/ci.yml) for exact flags. CI resolves with `--locked`.
 
 - CI also tests [binary history snapshots](../../dev/terminal-engines.md) with `--features native-engine`.
-  CI serializes macOS tests with `RUST_TEST_THREADS=1` to avoid PTY exhaustion. A cross-compile
+  On macOS, [the test runner](../../tools/test) serializes tests to avoid PTY exhaustion except
+  for Git unit tests and selected headless UI suites. Keep those suites PTY-free. A cross-compile
   cannot verify PTY or IPC behavior.
 - Pull requests skip macOS for [version-only releases](../../tools/ci/release_scope.py) or when
   [the scope rule](../../tools/ci/macos_scope.py) finds no platform-relevant change. Keep its

@@ -59,7 +59,7 @@ pub(crate) fn host_can_composite_modal_dim(ctx: &Context<AppRoot>) -> bool {
                 | anim::PickerAnimationStyle::Fade
                 | anim::PickerAnimationStyle::Rise
         );
-    ctx.host_surface_limit() > 1
+    desktop_effects(ctx)
         && compositable_picker
         && ctx.state.unfocused_dim_preview().is_none()
         && !crate::scratchpad::backdrop_shown(&ctx.state)

@@ -941,7 +941,7 @@ impl Default for PaneConfig {
             workbar_at_bottom: false,
             show_titles: true,
             titlebar: PaneTitlebarMode::Bar,
-            detached_titlebar: false,
+            detached_titlebar: true,
             border_mode: PaneBorderMode::Separate,
             alert_border: AlertMode::Pulse,
             alert_paint: PaneAlertPaint::Both,
@@ -1661,6 +1661,8 @@ pub struct Config {
     pub desktop_second_instance: DesktopSecondInstance,
     pub desktop_effects: DesktopEffects,
     pub desktop_pane_effects: DesktopPaneEffects,
+    /// Round the outer corners of the filled, padded workbar under full desktop effects.
+    pub desktop_rounded_workbar: bool,
     /// Under full desktop effects, the opacity of the focused floating pane (`1.0` is opaque).
     pub desktop_floating_active_opacity: f32,
     /// Under full desktop effects, the opacity of floating panes without focus and of a pane
@@ -2995,6 +2997,7 @@ impl Default for Config {
             desktop_second_instance: DesktopSecondInstance::default(),
             desktop_effects: DesktopEffects::default(),
             desktop_pane_effects: DesktopPaneEffects::default(),
+            desktop_rounded_workbar: true,
             desktop_floating_active_opacity: 1.0,
             desktop_floating_inactive_opacity: DEFAULT_FLOATING_INACTIVE_OPACITY,
             desktop_macos_option_as_alt: DesktopMacosOptionAsAlt::default(),
@@ -3552,7 +3555,7 @@ mod tests {
         assert!(PaneConfig::default().workbar_powerline);
         assert_eq!(PaneConfig::default().resize_debounce_ms, 16);
         assert!(PaneConfig::default().show_titles);
-        assert!(!PaneConfig::default().detached_titlebar);
+        assert!(PaneConfig::default().detached_titlebar);
         assert_eq!(PaneConfig::default().border_mode, PaneBorderMode::Separate);
         assert_eq!(PaneConfig::default().border_style, PaneBorderStyle::Rounded);
         assert_eq!(

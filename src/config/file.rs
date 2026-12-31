@@ -146,6 +146,7 @@ struct DesktopFileConfig {
     effects: Option<String>,
     pane_effects: Option<String>,
     rounded_tiles: Option<bool>,
+    rounded_workbar: Option<bool>,
     floating_active_opacity: Option<f32>,
     floating_inactive_opacity: Option<f32>,
     macos_option_as_alt: Option<String>,
@@ -1057,6 +1058,9 @@ fn load_config_for_client(
     } else if parsed.desktop.rounded_tiles == Some(false) {
         // The old switch applied only to tiles. A saved pane_effects choice takes priority.
         config.desktop_pane_effects = DesktopPaneEffects::Floating;
+    }
+    if let Some(rounded) = parsed.desktop.rounded_workbar {
+        config.desktop_rounded_workbar = rounded;
     }
     if let Some(option_as_alt) = parsed.desktop.macos_option_as_alt.as_deref() {
         match option_as_alt {
@@ -2335,6 +2339,7 @@ mod file_tests {
             let loaded = load_config_from_text(&text, Path::new("config.toml"));
             assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
             assert_eq!(loaded.config.desktop_pane_effects, expected, "{settings}");
+            assert!(loaded.config.desktop_rounded_workbar, "{settings}");
         }
     }
 
@@ -2359,7 +2364,7 @@ mod file_tests {
     #[test]
     fn desktop_window_options_parse_clamp_and_validate() {
         let loaded = load_config_from_text(
-            "[desktop]\nbackground_opacity = 0.85\ntranslucent_cells = \"all\"\nwindow_padding = [12, 8]\nbold_is_bright = true\nwindow_size = [120, 36]",
+            "[desktop]\nrounded_workbar = false\nbackground_opacity = 0.85\ntranslucent_cells = \"all\"\nwindow_padding = [12, 8]\nbold_is_bright = true\nwindow_size = [120, 36]",
             Path::new("config.toml"),
         );
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
@@ -2371,6 +2376,7 @@ mod file_tests {
             loaded.config.desktop_translucent_cells,
             DesktopTranslucentCells::All
         );
+        assert!(!loaded.config.desktop_rounded_workbar);
         assert_eq!(loaded.config.desktop_window_padding, [12, 8]);
         assert!(loaded.config.desktop_bold_is_bright);
         assert_eq!(loaded.config.desktop_window_size, Some((120, 36)));

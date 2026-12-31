@@ -94,7 +94,7 @@ dependencies = [
  "futures-lite",
  "futures-util",
  "serde",
- "zbus 5.19.1",
+ "zbus 5.19.2",
 ]
 
 [[package]]
@@ -384,7 +384,7 @@ dependencies = [
  "enumflags2",
  "serde",
  "static_assertions",
- "zbus 5.19.1",
+ "zbus 5.19.2",
  "zbus-lockstep",
  "zbus-lockstep-macros",
  "zbus_names",
@@ -399,7 +399,7 @@ checksum = "2230e48787ed3eb4088996eab66a32ca20c0b67bbd4fd6cdfe79f04f1f04c9fc"
 dependencies = [
  "atspi-common",
  "serde",
- "zbus 5.19.1",
+ "zbus 5.19.2",
 ]
 
 [[package]]
@@ -3749,9 +3749,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan"
-version = "0.64.1"
+version = "0.65.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9ee3aadfccba0c7caa76bc2a9d12d5fad3b6c93ff028dabc7cacbcdd4838a04a"
+checksum = "77aaa4e0c21ce1caf6770b57ec83eae48cb9af6ce0c12954ed9667c6bac499c2"
 dependencies = [
  "ab_glyph_rasterizer",
  "arboard",
@@ -3800,9 +3800,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "969ae667b4f6b6060f8142dce736751c03dc83f85df48a25cfc7cad3746f58ff"
+checksum = "5be651fedff36e912c81d8f9a8efc6b05f6612ceb62f258b47f608b52a2d2d5d"
 dependencies = [
  "thiserror 2.0.24",
  "tui-lipan",
@@ -3814,9 +3814,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-render"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "831160c84085ebf827dd506e203448fc4be58e62d52b6cc572a0ca16a054e65c"
+checksum = "f1525d34a8b72a38769a7f287e6bc3a32babfd780c1926716c6238b77eb84938"
 dependencies = [
  "foldhash 0.2.0",
  "png",
@@ -3828,9 +3828,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-text"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c11323a4d87cd0e4b7ed042ec73c8895161b9427b07d6dde2a1d0ac8ccab01c"
+checksum = "1a7f916301a450c9e32b38f8d7cc207ac8a0b3ae013a89200d2696e84f519343"
 dependencies = [
  "cosmic-text",
  "etagere",
@@ -3845,9 +3845,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-desktop-window"
-version = "0.14.0"
+version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3d9e1651e168b8f2a5881eeacddd016b2d19324c69a2aeda3428557f3495dbef"
+checksum = "2476dfe5a153efb78581d4aa2595061960c120401a4bec3947b5b86c8b1a195a"
 dependencies = [
  "accesskit",
  "accesskit_winit",
@@ -3877,9 +3877,9 @@ dependencies = [
 
 [[package]]
 name = "tui-lipan-macro"
-version = "0.64.1"
+version = "0.65.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ea2e778948b5a2e05336f15a824cee4a40682fa5b2753849c1f20428d8a4b100"
+checksum = "2218effaf0bc76c40056b8eba388ed046dad32730cab3be7f58aea67f8108e11"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -4916,9 +4916,9 @@ dependencies = [
 
 [[package]]
 name = "zbus"
-version = "5.19.1"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2da099b19fd41254aef284ef9072100ec53f8f456bad64bd819155c333253b0b"
+checksum = "ab2f4ff70bd33dde7eeb4f4cc8d227d919fdbb45227c26ea72e4e343fb9ffd7b"
 dependencies = [
  "async-broadcast",
  "async-executor",
@@ -4944,7 +4944,7 @@ dependencies = [
  "uuid",
  "windows-sys 0.61.2",
  "winnow",
- "zbus_macros 5.19.1",
+ "zbus_macros 5.19.2",
  "zbus_names",
  "zvariant",
 ]
@@ -5001,9 +5001,9 @@ dependencies = [
 
 [[package]]
 name = "zbus_macros"
-version = "5.19.1"
+version = "5.19.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6dc816465340e04d4ee24d162b2884cc783a034fa2ab235a7542a6cc6250abdb"
+checksum = "c7c03dd632319a517712c52b4839b3ea69b4fe702dc4d695886db808dc5307bd"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -5242,9 +5242,9 @@ dependencies = [
 
 [[package]]
 name = "zvariant"
-version = "5.15.1"
+version = "5.15.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "80bf6d6cd6a4b601acb64cfb8284cdc643fcfa75ef26ae3c46ec8aa4e8a1fbb7"
+checksum = "e00fd8728c81d48b67a05acc60dae50faeefd3e22affd54593d1012f6d766346"
 dependencies = [
  "endi",
  "enumflags2",
@@ -5270,9 +5270,9 @@ dependencies = [
 
 [[package]]
 name = "zvariant_utils"
-version = "4.2.0"
+version = "4.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bad0294361a320b694a328460dc73add56c306150f5cb6bfafc44446120008a3"
+checksum = "4ffb822eb6f6c1e6270fb5b36ed350e44ac6ae864ac333f9e055d72007b507da"
 dependencies = [
  "proc-macro2",
  "quote",

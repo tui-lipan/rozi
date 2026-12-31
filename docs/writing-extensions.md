@@ -1243,6 +1243,7 @@ Three examples build on each other, each with its own tests:
 The repository also includes these example extensions:
 
 - [Git tools](../examples/extensions/git-tools/) — grouped branch and worktree pickers
+- [File tools](../examples/extensions/file-tools/) — right-click commands in the Files and Git trees
 - [PR dashboard](../examples/extensions/pr-dashboard/) — a supervised pull request monitor
 - [Docker](../examples/extensions/docker/) — container controls
 - [SSH tools](../examples/extensions/ssh-tools/) — SSH host discovery and pane launch

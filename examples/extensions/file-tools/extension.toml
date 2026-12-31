@@ -1,0 +1,45 @@
+[extension]
+id = "file-tools"
+title = "File tools"
+description = "Rename files, create folders and stage changes from the Files and Git trees"
+version = "1.0.0"
+api = 1
+
+[[commands]]
+id = "rename"
+label = "Rename…"
+exec = ["python3", "{extension_dir}/bin/file_tools.py", "rename"]
+placement = "active-session"
+hidden = true
+
+[[commands]]
+id = "new-folder"
+label = "New folder…"
+exec = ["python3", "{extension_dir}/bin/file_tools.py", "new-folder"]
+placement = "active-session"
+hidden = true
+
+[[commands]]
+id = "stage"
+label = "Stage"
+exec = ["python3", "{extension_dir}/bin/file_tools.py", "stage"]
+placement = "active-session"
+hidden = true
+
+[[context_menus]]
+name = "rename"
+label = "Rename…"
+on = ["file", "directory"]
+command = "rename"
+
+[[context_menus]]
+name = "new-folder"
+label = "New folder…"
+on = ["file", "directory"]
+command = "new-folder"
+
+[[context_menus]]
+name = "stage"
+label = "Stage"
+on = ["git-file"]
+command = "stage"

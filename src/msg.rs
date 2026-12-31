@@ -335,12 +335,12 @@ pub enum Msg {
     /// Run one scheduled `WorkbarSegment::Command` refresh for the current configuration epoch.
     WorkbarCommandPoll {
         epoch: u64,
-        command: String,
+        command: crate::config::WorkbarCommand,
     },
     /// A scheduled workbar command produced its first output line (or blank on failure).
     WorkbarCommandOutput {
         epoch: u64,
-        command: String,
+        command: crate::config::WorkbarCommand,
         output: String,
     },
     SidebarTabSelected {

@@ -886,6 +886,33 @@
         }
       }
     },
+    "workbar_segments": {
+      "type": "array",
+      "maxItems": 2,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "command"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z0-9_-]+$"
+          },
+          "command": {
+            "type": "string",
+            "pattern": "\\S"
+          },
+          "interval": {
+            "type": "integer",
+            "minimum": 5,
+            "default": 60
+          },
+          "color": {
+            "enum": ["accent", "info", "success", "warning", "error", "neutral", "panel"]
+          }
+        }
+      }
+    },
     "context_menus": {
       "type": "array",
       "maxItems": 4,

@@ -238,7 +238,14 @@ const COMMAND_KEYS: &[&str] = &["id", "label", "run", "send", "popup", "exec", "
 
 const BINDING_TABLE_KEYS: &[&str] = &["add", "label", "run", "send", "popup", "exec", "keep_open"];
 
-const WORKBAR_KEYS: &[&str] = &["left", "center", "right", "clock_format", "alert"];
+const WORKBAR_KEYS: &[&str] = &[
+    "left",
+    "center",
+    "right",
+    "hidden_segments",
+    "clock_format",
+    "alert",
+];
 
 const WORKBAR_ALERT_KEYS: &[&str] = &[
     "bell", "blocked", "error", "finished", "working", "idle", "mode", "paint",
@@ -297,6 +304,7 @@ fn collect_nested(table: &Table, unknown: &mut Vec<String>) {
             "effects",
             "pane_effects",
             "rounded_tiles",
+            "rounded_workbar",
             "floating_active_opacity",
             "floating_inactive_opacity",
             "macos_option_as_alt",

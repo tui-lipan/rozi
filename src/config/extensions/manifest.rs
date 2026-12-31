@@ -15,6 +15,8 @@ pub(super) struct ExtensionManifestFile {
     #[serde(default)]
     pub(super) context_menus: Vec<ExtensionContextMenuFile>,
     #[serde(default)]
+    pub(super) workbar_segments: Vec<ExtensionWorkbarSegmentFile>,
+    #[serde(default)]
     pub(super) services: Vec<ExtensionServiceFile>,
     /// Agent definitions this extension teaches Rozi. Same format as `config.toml`'s
     /// `[[agents]]`; ids are namespaced `<extension>.<id>` like commands and services are.
@@ -39,6 +41,15 @@ pub(super) struct ExtensionManifestFile {
     /// after user configuration and built-in defaults; they never intercept input at runtime.
     #[serde(default)]
     pub(super) suggested_keybindings: Vec<ExtensionSuggestedKeybindingFile>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ExtensionWorkbarSegmentFile {
+    pub(super) name: String,
+    pub(super) command: String,
+    pub(super) interval: Option<u64>,
+    pub(super) color: Option<String>,
 }
 
 /// One `[[sidebar_tabs]]` entry. The tree-only options `config.toml` tab tables accept are absent:

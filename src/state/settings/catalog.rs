@@ -132,9 +132,12 @@ impl SettingSpec {
     pub fn visible_in(&self, frontend: crate::config::InputFrontend) -> bool {
         match (&self.control, self.action) {
             (SettingControl::Desktop(setting), _) => setting.available_on(frontend),
-            (_, SettingsAction::ToggleCopyToast | SettingsAction::ToggleDetachedTitlebar) => {
-                frontend != crate::config::InputFrontend::Terminal
-            }
+            (
+                _,
+                SettingsAction::ToggleCopyToast
+                | SettingsAction::ToggleDetachedTitlebar
+                | SettingsAction::ToggleRoundedWorkbar,
+            ) => frontend != crate::config::InputFrontend::Terminal,
             _ => true,
         }
     }
@@ -1799,6 +1802,18 @@ pub static SETTINGS: &[SettingSpec] = {
                 config_field!(pane.detached_titlebar),
                 "pane",
                 "detached_titlebar",
+            ),
+        ),
+        row(
+            ToggleRoundedWorkbar,
+            G::DesktopWindow,
+            "Rounded workbar",
+            "Round the outer corners of the workbar. In Bars, turn on Bar fill and set Bar shape to Padded.",
+            &["corners", "strip", "caps"],
+            toggle(
+                config_field!(desktop_rounded_workbar),
+                "desktop",
+                "rounded_workbar",
             ),
         ),
         row(

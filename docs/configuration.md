@@ -260,10 +260,10 @@ See [Layouts and panes](layouts-and-panes.md).
 | `workbar_at_bottom` | bool | `false` | Places the workbar below panes. |
 | `show_titles` | bool | `true` | Shows pane titles without changing `titlebar`. |
 | `titlebar` | string | `"bar"` | `"bar"`, `"border"`, `"integrated"`, or `"inset"`. |
-| `detached_titlebar` | bool | `false` | On panes with desktop effects, leaves a gap below the title without using another terminal row. Requires `titlebar = "bar"` and `border_mode = "separate"`. |
+| `detached_titlebar` | bool | `true` | Leaves a gap between the title and frame on panes with desktop effects. Set `false` to join them. Requires `titlebar = "bar"` and `border_mode = "separate"`. |
 | `border_mode` | string | `"separate"` | `"separate"`, `"merged"`, `"none"`, or `"dividers"`. |
 | `alert_border` | string | `"pulse"` | `"off"`, `"static"`, or `"pulse"`. Whether pane alerts show and whether they breathe. |
-| `alert_paint` | string | `"both"` | `"border"`, `"content"`, or `"both"`. `content` lays a faint wash of the alert color over the pane; it works in every `border_mode`. |
+| `alert_paint` | string | `"both"` | `"border"`, `"content"`, or `"both"`. `border` colors the frame and tints unfocused Bar and Integrated titles, even without a frame. `content` adds a faint wash over the terminal in every `border_mode`. |
 | `border_style` | string | `"rounded"` | Frame glyphs for tiled panes in framed modes. See the token list below. |
 | `float_border_style` | string | `"double"` | Same tokens as `border_style`. Floating panes and popups. |
 | `scratch_border_style` | string | `float_border_style` | Same tokens as `border_style`. Scratchpad panes. |
@@ -277,7 +277,7 @@ See [Layouts and panes](layouts-and-panes.md).
 | `title_style` | string | `"padded"` | `"padded"`, `"half"`, `"round"`, `"arrow"`, `"slant"`, or `"trapezoid"`. |
 | `workbar_badge_style` | string | `"padded"` | `"padded"`, `"round"`, `"arrow"`, `"slant"`, or `"trapezoid"`. Also sets the tab style when `workbar_tab_style` is absent. |
 | `workbar_tab_style` | string | `workbar_badge_style` | `"padded"`, `"round"`, `"arrow"`, `"slant"`, or `"trapezoid"`. |
-| `workbar_style` | string | `"padded"` | `"padded"`, `"half"`, `"round"`, `"arrow"`, `"slant"`, or `"trapezoid"`. |
+| `workbar_style` | string | `"padded"` | `"padded"`, `"half"`, `"round"`, `"arrow"`, `"slant"`, or `"trapezoid"`. For rounded corners on desktop, see [`rounded_workbar`](#desktop). |
 | `workbar_powerline` | bool | `true` | Joins adjacent badges in the workbar's `center` and `right` sections. |
 | `toast_opacity` | float | `0.8` | Finite value in `0.0..=1.0`. Invalid values are ignored. |
 | `unfocused_dim` | float | `0.0` | How far an unfocused pane's content fades toward the canvas, `0.0..=1.0`; `0.0` is off. [Described in Dim unfocused panes.](layouts-and-panes.md#dim-unfocused-panes) |
@@ -297,7 +297,7 @@ See [Layouts and panes](layouts-and-panes.md), [Sidebar](sidebar.md), and [Theme
 
 ### `[pane.alert]`
 
-Colors for pane alert borders and content tints. Each value is a theme role or `"off"`. Theme roles are
+Colors for pane alert borders, titlebars and content tints. Each value is a theme role or `"off"`. Theme roles are
 `accent`, `info`, `success`, `warning`, `error`, `neutral`, and `panel`.
 
 | Key | Type | Default |
@@ -329,15 +329,16 @@ family list. Reopen the font picker to see fonts installed while rozi is running
 The page saves to the same `config.toml` as the other Settings pages. Edit the file for
 the window icon, cell opacity, window padding, bold-as-bright, initial window size, an ordered
 font fallback list, OpenType features, font variations, hinting, Nerd Font cell span, and row
-height adjustment. Font, background opacity, window padding, effects, pane effects,
+height adjustment. Font, background opacity, window padding, effects, pane effects, workbar rounding,
 floating opacity and native pane permissions apply immediately.
 Relaunch for the other desktop settings.
 
 | Key | Values | Default | Description |
 | --- | --- | --- | --- |
 | `second_instance` | `"focus"`, `"new-window"` | `"focus"` | What `rozi-desktop` does when launched without a session target while its primary window is open. |
-| `effects` | `"full"`, `"plain"` | `"full"` | `"full"` adds shadows to dialogs and floating panes, fades floating panes without focus, and moves panes smoothly between cells. A visible square border keeps its corners, even while dragging. `"plain"` draws `rozi-desktop` the way rozi looks in a terminal. |
-| `pane_effects` | `"off"`, `"floating"`, `"all"` | `"all"` | In **Settings → Desktop → Pane effects**, choose which panes use desktop borders and joined titlebars. **Floating only** includes popups and Spatial tiles. **Off** uses terminal borders and titlebars everywhere. Dialogs keep their effects. Requires `effects = "full"`. |
+| `effects` | `"full"`, `"plain"` | `"full"` | Both modes keep rozi's text on the terminal grid. `"full"` adds desktop controls, shadows on dialogs and floating panes, fading on unfocused floats and smooth movement between cells. Square borders stay square while dragging. `"plain"` uses terminal rendering throughout, including dialogs and [native apps](layouts-and-panes.md#native-applications-in-rozi-desktop). |
+| `pane_effects` | `"off"`, `"floating"`, `"all"` | `"all"` | In **Settings → Desktop → Pane effects**, choose which panes use desktop borders and titlebars. **Floating only** includes popups and Spatial tiles. **Off** uses terminal borders and titlebars everywhere. Dialogs keep their effects. Requires `effects = "full"`. |
+| `rounded_workbar` | bool | `true` | **Settings → Desktop → Rounded workbar** rounds the workbar's outer corners when `effects = "full"`, `workbar_style = "padded"` and `workbar_background = true`. Turn it off for square corners. |
 | `floating_active_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the focused floating pane or Spatial tile with pane effects enabled. |
 | `floating_inactive_opacity` | float (`0.0..=1.0`) | `0.9` | Opacity of unfocused floating panes, unfocused Spatial tiles and dragged panes with pane effects enabled. `1.0` keeps them opaque. |
 | `macos_option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"left"` | Which Option keys act as `Alt` in rozi's macOS windows. The others type the characters of your keyboard layout. Relaunch the desktop client to apply it. |
@@ -956,6 +957,7 @@ rozi never inserts a selected path into a command string. See [Sidebar files](si
 | `left` | segment array | `["title", "workspaces"]` | Segments on the left, in order. |
 | `center` | segment array | `[]` | Segments pinned to the middle of the workbar. They stay centered whatever the width of `left` and `right`. |
 | `right` | segment array | `["location", "session"]` | Segments on the right, in order. |
+| `hidden_segments` | string array | `[]` | Extension segment IDs to hide and stop polling, even when listed in a section. |
 | `clock_format` | string | `"%H:%M"` | A valid strftime format. Invalid formats are ignored. |
 
 A segment is a name string or a table `{ segment = "…", color = "…", priority = 200 }`.
@@ -968,6 +970,12 @@ The color and priority fields are optional. Colors are `accent`,
 | `text:<literal>` | Fixed text. It may use `{host}`, `{workspace}`, `{layout}`, and `{session}`. |
 | `command:<shell command>` | The command's output, refreshed every 60 seconds. |
 | `command:<interval seconds>:<shell command>` | The command's output, refreshed at the given interval (minimum 1 second). |
+| `<extension-id>.<name>` | The first line from an [extension command](writing-extensions.md#workbar-segments), such as `docker.running`. |
+
+Extension segments appear at the start of `right`. To move one, put its ID in `left`, `center` or
+`right`. For example, `center = [{ segment = "docker.running", color = "success", priority = 90 }]`
+overrides its color and priority. Repeating an ID shares one poll. rozi skips IDs from unloaded
+extensions. Find the IDs with `rozi extensions list --verbose`.
 
 When a section runs out of space, badges disappear whole in retention-priority order.
 Higher priorities stay visible longer; ties keep earlier configured segments. Set `priority`
@@ -984,7 +992,7 @@ its lower-priority items disappear too.
 | `layout` | `100` |
 | `location` | `80` |
 | `clock` | `60` |
-| `text:…`, `command:…` | `50` |
+| `text:…`, `command:…`, extension segments | `50` |
 | `title` | `20` |
 
 Workspace tabs shrink to a scrolling strip before disappearing. Use the wheel or click `❮` and

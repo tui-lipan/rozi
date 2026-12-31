@@ -2129,7 +2129,7 @@ mod tests {
                 "worker",
             ),
             (
-                "integrated+merged+half (seam, 1-cell right cap)",
+                "integrated+merged+half (seam, cap inside the right junction)",
                 PaneTitlebarMode::Integrated,
                 PaneBorderMode::Merged,
                 CapStyle::Half,

@@ -24,9 +24,9 @@ pub(crate) mod workbar;
 mod workspace;
 
 pub(crate) use pane::{
-    LINK_HOVER_COLOR, PaneKind, PaneMerge, covers_a_recording, fullscreen_pane, has_pane_alert,
-    pane_alert, pane_alert_breathes, pane_chrome_shows_recording, pane_content_alert_can_tint,
-    pane_element, recording_dot_off_phase, selection_for_render,
+    LINK_HOVER_COLOR, PaneKind, PaneMerge, covers_a_recording, fullscreen_pane, pane_alert,
+    pane_alert_breathes, pane_chrome_shows_recording, pane_content_alert_can_tint, pane_element,
+    recording_dot_off_phase, selection_for_render,
 };
 pub(crate) use sidebar::body_focus_key as sidebar_focus_key;
 #[cfg(test)]
@@ -203,6 +203,9 @@ fn session_content(
 }
 
 pub fn render(ctx: &Context<AppRoot>) -> Element {
+    #[cfg(feature = "native-pane")]
+    ctx.set_native_rendering(animation::desktop_effects(ctx));
+
     let theme = &ctx.state.theme;
     let viewport = ctx.viewport();
     // Sampled before anything derives geometry, because the columns the sidebar reserves are a
@@ -500,7 +503,7 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     // Non-modal live-practice coach HUD: floats in a corner over live panes and stays below
     // which-key and modal overlays so commands, mouse drags, and pickers work uninterrupted.
     if let Some((rect, element)) = overlays::tutorial_coach_layer(ctx, content_viewport) {
-        let element: Element = if ctx.host_surface_limit() > 1 {
+        let element: Element = if animation::desktop_effects(ctx) {
             Animated::new(element)
                 .transition(crate::layout::anim::instant_transition())
                 .promote_surface(true)
@@ -521,7 +524,7 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     // Above the panes so it is never covered, below the modal overlays so it never competes with
     // one - and passthrough, because it is chrome that must not eat a click meant for a pane.
     if let Some((rect, element)) = which_key::layer(ctx, content_viewport) {
-        let element: Element = if ctx.host_surface_limit() > 1 {
+        let element: Element = if animation::desktop_effects(ctx) {
             Animated::new(element)
                 .transition(crate::layout::anim::instant_transition())
                 .promote_surface(true)

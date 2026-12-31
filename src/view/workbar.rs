@@ -109,13 +109,7 @@ pub(crate) fn workbar(ctx: &Context<AppRoot>, width: u16) -> Element {
         bar = bar.right(cluster);
     }
 
-    workbar_with_caps(
-        ctx,
-        Element::from(bar).semantic_live(tui_lipan::automation::SemanticLive::Off),
-        left_cap_color,
-        right_cap_color,
-        pulse_right_cap,
-    )
+    workbar_with_caps(ctx, bar, left_cap_color, right_cap_color, pulse_right_cap)
 }
 
 fn transient_chips(ctx: &Context<AppRoot>) -> Vec<TrailingChip> {
@@ -632,8 +626,8 @@ fn resolve_badge_color(theme: &Theme, color: BadgeColor) -> (Color, Color) {
 }
 
 /// Wrap the full-width workbar in end caps so the whole panel bar reads as a pill/point over the
-/// backdrop, mirroring the pane titlebar and badge cap styles. `Padded` keeps the flush
-/// edge-to-edge bar as-is.
+/// backdrop, mirroring the pane titlebar and badge cap styles. A padded strip can round
+/// its outer corners on desktop without changing the badges or reserving any cells.
 ///
 /// The caps are painted over the bar's own two edge cells rather than added beside it: those cells
 /// hold the outer segments' blank side padding, so - exactly like a capped titlebar dropping its
@@ -646,17 +640,22 @@ fn resolve_badge_color(theme: &Theme, color: BadgeColor) -> (Color, Color) {
 /// control of its own.
 fn workbar_with_caps(
     ctx: &Context<AppRoot>,
-    row: Element,
+    bar: StatusBar,
     left_color: Color,
     right_color: Color,
     pulse_right_cap: bool,
 ) -> Element {
-    let Some((left, right)) = ctx
-        .state
-        .config
-        .effective_cap_style(ctx.state.config.pane.workbar_style)
-        .chars()
-    else {
+    let config = &ctx.state.config;
+    let caps = config
+        .effective_cap_style(config.pane.workbar_style)
+        .chars();
+    let rounded = config.desktop_rounded_workbar
+        && caps.is_none()
+        && config.pane.workbar_background
+        && animation::desktop_effects(ctx);
+    let row = Element::from(bar.rounded(rounded).inset_ends(rounded))
+        .semantic_live(tui_lipan::automation::SemanticLive::Off);
+    let Some((left, right)) = caps else {
         return row;
     };
     let backdrop = ctx.state.theme.surface.backdrop;
@@ -880,6 +879,9 @@ fn segment_label(ctx: &Context<AppRoot>, segment: &WorkbarSegment) -> Option<Str
                 .get(command)
                 .map(String::as_str)
                 .unwrap_or("");
+            if output.is_empty() && matches!(command, crate::config::WorkbarCommand::Extension(_)) {
+                return None;
+            }
             Some(format!(" {output} "))
         }
         WorkbarSegment::Workspaces => None,

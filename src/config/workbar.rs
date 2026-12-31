@@ -2,28 +2,45 @@ use tui_lipan::CapStyle as TuiCapStyle;
 
 use super::file::{PaneFileConfig, WorkbarFileConfig, WorkbarSegmentSpec};
 use super::schema::{
-    BadgeColor, PaneAlertColors, PaneConfig, WorkbarConfig, WorkbarItem, WorkbarSegment,
+    BadgeColor, ExtensionWorkbarSegment, PaneAlertColors, PaneConfig, WorkbarCommand,
+    WorkbarConfig, WorkbarItem, WorkbarSegment,
 };
 use crate::state::parse_cap_style;
+
+impl ExtensionWorkbarSegment {
+    fn segment(&self) -> WorkbarSegment {
+        WorkbarSegment::Command {
+            command: WorkbarCommand::Extension(self.id.clone()),
+            interval_secs: self.interval_secs,
+        }
+    }
+}
 
 pub(super) fn apply_workbar_config(
     workbar: &mut WorkbarConfig,
     raw: WorkbarFileConfig,
+    mut extensions: Vec<ExtensionWorkbarSegment>,
     warnings: &mut Vec<String>,
 ) {
-    fn parse_segments(
-        raw: Vec<WorkbarSegmentSpec>,
-        region: &str,
-        warnings: &mut Vec<String>,
-    ) -> Vec<WorkbarItem> {
+    extensions.retain(|segment| !raw.hidden_segments.contains(&segment.id));
+    let mut placed = std::collections::HashSet::new();
+    let mut parse_segments = |raw: Vec<WorkbarSegmentSpec>,
+                              region: &str,
+                              warnings: &mut Vec<String>|
+     -> Vec<WorkbarItem> {
         raw.into_iter()
             .filter_map(|spec| {
                 let (name, color_name, priority) = match spec {
                     WorkbarSegmentSpec::Name(name) => (name, None, None),
                     WorkbarSegmentSpec::Table { segment, color, priority } => (segment, color, priority),
                 };
-                let segment = match WorkbarSegment::parse(&name) {
-                    Some(segment) => segment,
+                let (segment, default_color) = match WorkbarSegment::parse(&name) {
+                    Some(segment) => (segment, None),
+                    None if super::is_extension_scoped_id(name.trim()) => {
+                        let extension = extensions.iter().find(|entry| entry.id == name.trim())?;
+                        placed.insert(&extension.id);
+                        (extension.segment(), extension.color)
+                    }
                     None => {
                         warnings.push(format!(
                             "Unknown {region} workbar segment `{name}`; skipped"
@@ -45,10 +62,10 @@ pub(super) fn apply_workbar_config(
                     },
                     None => None,
                 };
-                Some(WorkbarItem { segment, color, priority })
+                Some(WorkbarItem { segment, color: color.or(default_color), priority })
             })
             .collect()
-    }
+    };
 
     if let Some(left) = raw.left {
         workbar.left = parse_segments(left, "left", warnings);
@@ -59,6 +76,16 @@ pub(super) fn apply_workbar_config(
     if let Some(right) = raw.right {
         workbar.right = parse_segments(right, "right", warnings);
     }
+    let automatic = extensions
+        .iter()
+        .filter(|entry| !placed.contains(&entry.id))
+        .map(|entry| WorkbarItem {
+            segment: entry.segment(),
+            color: entry.color,
+            priority: None,
+        });
+    workbar.right.splice(..0, automatic);
+    workbar.extension_segments = extensions;
     if let Some(format) = super::file::non_empty(raw.clock_format) {
         // Reject invalid strftime so a clock segment can't panic at render time.
         if chrono::format::StrftimeItems::new(&format).parse().is_ok() {
@@ -252,7 +279,7 @@ mod tests {
         let mut workbar = WorkbarConfig::default();
         assert!(workbar.center.is_empty());
         let mut warnings = Vec::new();
-        apply_workbar_config(&mut workbar, raw, &mut warnings);
+        apply_workbar_config(&mut workbar, raw, Vec::new(), &mut warnings);
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(workbar.center.len(), 3);
         assert_eq!(workbar.center[0].segment, WorkbarSegment::Clock);
@@ -267,7 +294,7 @@ mod tests {
         assert_eq!(
             workbar.command_specs(),
             vec![(
-                "uptime -p".into(),
+                WorkbarCommand::Shell("uptime -p".into()),
                 super::super::schema::DEFAULT_WORKBAR_COMMAND_INTERVAL_SECS
             )]
         );
@@ -278,7 +305,7 @@ mod tests {
                 .expect("config parses");
         let mut workbar = WorkbarConfig::default();
         let mut warnings = Vec::new();
-        apply_workbar_config(&mut workbar, raw, &mut warnings);
+        apply_workbar_config(&mut workbar, raw, Vec::new(), &mut warnings);
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(
             workbar.right,
@@ -304,7 +331,7 @@ mod tests {
                 .expect("config parses");
         let mut workbar = WorkbarConfig::default();
         let mut warnings = Vec::new();
-        apply_workbar_config(&mut workbar, raw, &mut warnings);
+        apply_workbar_config(&mut workbar, raw, Vec::new(), &mut warnings);
         assert_eq!(
             workbar.right,
             vec![WorkbarItem {
@@ -323,7 +350,7 @@ mod tests {
         )
         .expect("config parses");
         let mut workbar = WorkbarConfig::default();
-        apply_workbar_config(&mut workbar, raw, &mut Vec::new());
+        apply_workbar_config(&mut workbar, raw, Vec::new(), &mut Vec::new());
         assert_eq!(
             workbar.alert,
             super::super::schema::WorkbarAlertConfig {
@@ -345,7 +372,7 @@ mod tests {
             toml::from_str("[alert]\nmode = \"blinky\"").expect("config parses");
         let mut workbar = WorkbarConfig::default();
         let mut warnings = Vec::new();
-        apply_workbar_config(&mut workbar, raw, &mut warnings);
+        apply_workbar_config(&mut workbar, raw, Vec::new(), &mut warnings);
         assert_eq!(workbar.alert.mode, crate::state::AlertMode::Pulse);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains("blinky"), "{warnings:?}");

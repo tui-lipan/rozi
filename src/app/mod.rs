@@ -1214,16 +1214,169 @@ mod tests {
         });
     }
 
+    #[cfg(feature = "native-pane")]
     #[test]
-    fn desktop_pane_effects_keep_tiles_flat_and_choose_frames_per_pane() {
-        use crate::config::{DesktopEffects, DesktopPaneEffects::*, InputFrontend};
+    fn desktop_effects_switch_the_open_dialog_and_workspace_together() {
+        use tui_lipan::host::NativePrimitive;
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();
-            for (effects, mode, native_float) in [
-                (DesktopEffects::Full, All, true),
-                (DesktopEffects::Full, Floating, true),
-                (DesktopEffects::Full, Off, false),
-                (DesktopEffects::Plain, All, false),
+            let _guard = crate::test_support::lock_config_file();
+            std::fs::write(
+                crate::config::config_path(),
+                "[animations]\nenabled = false\n",
+            )
+            .unwrap();
+            let mut root = with_test_workspaces(AppRoot::default());
+            let (client, _rx) = crate::session::client::SessionClient::test_channel();
+            root.test_session_client = Some(client);
+            root.config.input.frontend = config::InputFrontend::Desktop;
+            root.config.animations.enabled = false;
+            let mut profile = HostProfile::new(
+                120,
+                35,
+                PixelSize {
+                    width: 10,
+                    height: 20,
+                },
+            );
+            profile.max_surfaces = 16;
+            profile.native_rendering = true;
+            let mut app = HostedApp::new(tui_lipan::App::new(), root, (), profile, ()).unwrap();
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('p'), KeyMods::NONE);
+            for ch in "settings\neffects".chars() {
+                let key = if ch == '\n' {
+                    KeyCode::Enter
+                } else {
+                    KeyCode::Char(ch)
+                };
+                send_hosted_key(&mut app, key, KeyMods::NONE);
+            }
+
+            // Effects toggles on Enter. The picker stays open across both saves.
+            for full in [false, true] {
+                app.dispatch(HostEvent::Key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE)));
+                app.advance().expect("toggle desktop effects");
+                let frame = app.frame().unwrap().expect("redraw Settings");
+                assert_eq!(frame.surfaces.iter().any(|s| s.shadow.is_some()), full);
+                for surface in &frame.surfaces {
+                    assert!(surface.paragraphs.is_empty());
+                    assert!(
+                        surface
+                            .primitives
+                            .iter()
+                            .all(|op| !matches!(op, NativePrimitive::Text { .. }))
+                    );
+                    assert_eq!(
+                        !surface.primitives.is_empty(),
+                        full,
+                        "surface {:?}",
+                        surface.id
+                    );
+                }
+                let generation = frame.generation;
+                app.presented(generation, PresentOutcome::Presented);
+            }
+        });
+    }
+
+    #[cfg(feature = "native-pane")]
+    #[test]
+    fn floating_title_caps_keep_their_tips_at_surface_corners() {
+        use crate::pane::chrome::{
+            PaneBorderMode,
+            PaneTitlebarMode::{Bar, Integrated},
+        };
+        use tui_lipan::host::NativePrimitive;
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let custom = CapStyle::Custom {
+                left: '◥',
+                right: '◤',
+            };
+            for (title, cap, detached, border, rounded_clip) in [
+                (Bar, CapStyle::Slant, true, true, false),
+                (Bar, custom, false, true, false),
+                (Bar, custom, true, false, false),
+                (Bar, CapStyle::Round, true, true, true),
+                (Bar, CapStyle::Padded, true, true, true),
+                (Bar, CapStyle::Padded, false, true, true),
+                (Integrated, CapStyle::Slant, false, false, false),
+                (Integrated, CapStyle::Slant, false, true, true),
+            ] {
+                let mut root = with_test_workspaces(AppRoot::default());
+                let (client, _rx) = crate::session::client::SessionClient::test_channel();
+                root.test_session_client = Some(client);
+                root.config.input.frontend = config::InputFrontend::Desktop;
+                root.config.animations.enabled = false;
+                let pane = &mut root.config.pane;
+                pane.float_border_style = crate::state::PaneBorderStyle::Rounded;
+                pane.detached_titlebar = detached;
+                pane.titlebar = title;
+                pane.title_style = cap;
+                if !border {
+                    pane.border_mode = PaneBorderMode::None;
+                    pane.keep_special_borders = false;
+                }
+                root.startup_profile.as_mut().unwrap().profile.workspaces[0].panes[1].floating =
+                    true;
+                let mut profile = HostProfile::new(
+                    120,
+                    35,
+                    PixelSize {
+                        width: 10,
+                        height: 20,
+                    },
+                );
+                profile.max_surfaces = 16;
+                profile.native_rendering = true;
+                let mut app = HostedApp::new(tui_lipan::App::new(), root, (), profile, ()).unwrap();
+                let frame = app.frame().unwrap().unwrap();
+                let float = frame.surfaces.iter().find(|s| s.shadow.is_some()).unwrap();
+                if title == Bar && cap == CapStyle::Padded {
+                    // Only a joined bar extends its rounded fill into the frame below.
+                    assert!(float.primitives.iter().any(|op| matches!(op,
+                        NativePrimitive::Box { rect, radius, stroke: None, .. }
+                            if rect.y == 0. && *radius > 0. && (rect.height == 20.) == detached
+                    )));
+                }
+                assert_eq!(
+                    float.corner_radius > 0.,
+                    rounded_clip,
+                    "{title:?} {cap:?}, border={border}"
+                );
+                assert_eq!(
+                    float.primitives.iter().any(|op| matches!(op,
+                        NativePrimitive::Box { stroke: Some(_), radius, .. } if *radius > 0.
+                    )),
+                    border,
+                    "{cap:?}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn desktop_pane_effects_keep_tiles_flat_and_choose_frames_per_pane() {
+        use crate::config::{
+            DesktopEffects::{Full, Plain},
+            DesktopPaneEffects::*,
+            InputFrontend,
+        };
+        use crate::pane::chrome::PaneTitlebarMode::{Bar, Integrated};
+        use crate::state::PaneBorderStyle::{HeavyTripleDashed, Rounded};
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            for (effects, mode, title, border, native_float, round_bar) in [
+                (Full, All, Bar, Rounded, true, true),
+                (Full, All, Bar, Rounded, true, false),
+                (Full, Floating, Bar, Rounded, true, true),
+                (Full, Off, Bar, Rounded, false, true),
+                (Plain, All, Bar, Rounded, false, true),
+                (Full, All, Integrated, Rounded, true, true),
+                (Full, All, Bar, HeavyTripleDashed, true, true),
+                (Full, Off, Bar, HeavyTripleDashed, false, true),
+                (Plain, All, Bar, HeavyTripleDashed, false, true),
             ] {
                 let mut root = with_test_workspaces(AppRoot::default());
                 let (client, _rx) = crate::session::client::SessionClient::test_channel();
@@ -1232,6 +1385,12 @@ mod tests {
                 root.config.animations.enabled = false;
                 root.config.desktop_effects = effects;
                 root.config.desktop_pane_effects = mode;
+                root.config.desktop_rounded_workbar = round_bar;
+                root.config.pane.titlebar = title;
+                root.config.pane.border_style = border;
+                if title == Integrated {
+                    root.config.pane.title_style = CapStyle::Half;
+                }
                 let floating =
                     &mut root.startup_profile.as_mut().unwrap().profile.workspaces[0].panes[1];
                 floating.floating = true;
@@ -1256,6 +1415,10 @@ mod tests {
                 }
                 let mut app = HostedApp::new(tui_lipan::App::new(), root, (), profile, ()).unwrap();
                 let frame = app.frame().unwrap().unwrap();
+                if border == HeavyTripleDashed {
+                    // The TUI and desktop fallback retain the same dashed glyphs.
+                    assert_eq!(frame.surfaces[0].cells.cell(0, 10).unwrap().symbol(), "┇");
+                }
                 let shadows = frame.surfaces.iter().filter(|s| s.shadow.is_some()).count();
                 assert_eq!(
                     shadows,
@@ -1265,27 +1428,45 @@ mod tests {
                 #[cfg(feature = "native-pane")]
                 {
                     use tui_lipan::host::NativePrimitive;
-                    // The tiled frame is on the base surface. The desktop float has its own.
-                    let has_outline = |surface: &tui_lipan::host::Surface<'_>| {
-                        surface.primitives.iter().any(|op| {
-                            matches!(
-                                op,
-                                NativePrimitive::Box {
-                                    stroke: Some(_),
-                                    ..
-                                }
-                            )
+                    if title == Integrated {
+                        let float = frame.surfaces.iter().find(|s| s.shadow.is_some()).unwrap();
+                        let cells = float.cells;
+                        assert_eq!(cells.cell(1, 0).unwrap().symbol(), "▐");
+                        assert_eq!(cells.cell(cells.width() - 2, 0).unwrap().symbol(), "▌");
+                    }
+                    // Workbar rounding and pane effects are independent within Full.
+                    let workbar_inset =
+                        frame.surfaces[0].primitives.iter().find_map(|op| match op {
+                            NativePrimitive::Box {
+                                rect,
+                                radius,
+                                stroke: None,
+                                ..
+                            } if rect.y == 0. && rect.height == 20. && *radius > 0. => Some(rect.x),
+                            _ => None,
+                        });
+                    assert_eq!(workbar_inset, (round_bar && effects == Full).then_some(4.5));
+                    // In a 10 px cell, the tile's stroke runs through x=5 and the float
+                    // keeps its outline at the edge of its own surface.
+                    let outline = |surface: &tui_lipan::host::Surface<'_>| {
+                        surface.primitives.iter().find_map(|op| match op {
+                            NativePrimitive::Box {
+                                rect,
+                                stroke: Some((_, width)),
+                                ..
+                            } => Some(rect.x + width / 2.0),
+                            _ => None,
                         })
                     };
-                    let native_tile = effects == DesktopEffects::Full && mode == All;
+                    let native_tile = effects == Full && mode == All;
                     assert_eq!(
-                        has_outline(&frame.surfaces[0]),
-                        native_tile,
-                        "tile in {effects:?} {mode:?}"
+                        outline(&frame.surfaces[0]),
+                        native_tile.then_some(5.0),
+                        "{border:?} tile in {effects:?} {mode:?}"
                     );
                     assert_eq!(
-                        frame.surfaces.iter().skip(1).any(has_outline),
-                        native_float,
+                        frame.surfaces.iter().skip(1).find_map(outline),
+                        native_float.then_some(0.5),
                         "float in {effects:?} {mode:?}"
                     );
                 }

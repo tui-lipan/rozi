@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::config::WorkbarConfig;
+use crate::config::{WorkbarCommand, WorkbarConfig};
 
 /// Client-global runtime state for scheduled workbar command segments.
 #[derive(Default)]
@@ -8,9 +8,9 @@ pub struct WorkbarState {
     /// Invalidates every scheduled or running command when configuration is reloaded.
     pub command_epoch: u64,
     /// The epoch of the run currently occupying each command's overlap guard.
-    pub command_in_flight: HashMap<String, u64>,
-    /// Cached first-line stdout, keyed by the raw configured command string.
-    pub command_output: HashMap<String, String>,
+    pub command_in_flight: HashMap<WorkbarCommand, u64>,
+    /// Cached first-line stdout, keyed by shell command or extension segment id.
+    pub command_output: HashMap<WorkbarCommand, String>,
 }
 
 impl WorkbarState {
@@ -25,7 +25,10 @@ impl WorkbarState {
             .map(|(command, _)| command)
             .collect();
         self.command_output
-            .retain(|command, _| commands.contains(command));
+            // Even an unchanged id can now refer to a different extension command or environment.
+            .retain(|command, _| {
+                matches!(command, WorkbarCommand::Shell(_)) && commands.contains(command)
+            });
     }
 }
 
@@ -37,7 +40,7 @@ mod tests {
     fn command_item(command: &str, interval_secs: u64) -> WorkbarItem {
         WorkbarItem {
             segment: WorkbarSegment::Command {
-                command: command.to_string(),
+                command: WorkbarCommand::Shell(command.to_string()),
                 interval_secs,
             },
             color: None,
@@ -47,12 +50,14 @@ mod tests {
 
     #[test]
     fn reload_bumps_epoch_prunes_removed_output_and_preserves_running_guards() {
+        let kept = WorkbarCommand::Shell("kept".into());
+        let removed = WorkbarCommand::Shell("removed".into());
         let mut state = WorkbarState {
             command_epoch: 4,
-            command_in_flight: HashMap::from([("kept".to_string(), 4), ("removed".to_string(), 4)]),
+            command_in_flight: HashMap::from([(kept.clone(), 4), (removed.clone(), 4)]),
             command_output: HashMap::from([
-                ("kept".to_string(), "old".to_string()),
-                ("removed".to_string(), "gone".to_string()),
+                (kept.clone(), "old".into()),
+                (removed.clone(), "gone".into()),
             ]),
         };
         let config = WorkbarConfig {
@@ -63,13 +68,10 @@ mod tests {
         state.reconcile(&config);
 
         assert_eq!(state.command_epoch, 5);
-        assert_eq!(
-            state.command_output.get("kept").map(String::as_str),
-            Some("old")
-        );
-        assert!(!state.command_output.contains_key("removed"));
-        assert_eq!(state.command_in_flight.get("kept"), Some(&4));
-        assert_eq!(state.command_in_flight.get("removed"), Some(&4));
+        assert_eq!(state.command_output[&kept], "old");
+        assert!(!state.command_output.contains_key(&removed));
+        assert_eq!(state.command_in_flight.get(&kept), Some(&4));
+        assert_eq!(state.command_in_flight.get(&removed), Some(&4));
     }
 
     #[test]

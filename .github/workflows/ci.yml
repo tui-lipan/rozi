@@ -178,22 +178,25 @@ jobs:
         with:
           toolchain: "1.96"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # The published control API schema and the session wire schema are generated from the types
-      # that serialize them, so they can only be trusted if regenerating them is a no-op. One
-      # platform is enough: the documents do not vary by host.
+      # Use the same features and test profile throughout. Building both tools together
+      # lets them share the library even when the example pulls in dev dependencies.
+      - name: Test the control API and session wire schemas
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --features schema-gen,ui-snapshot --lib -- api_schema wire_schema
+      - name: Build the schema generator and dialog gallery
+        if: ${{ !cancelled() }}
+        run: cargo build --locked --keep-going --profile test --features schema-gen,ui-snapshot --bin rozi-api-schema --example ui_sketches
       - name: Check the control API and session wire schemas are current
         if: ${{ !cancelled() }}
         run: |
-          cargo test --locked --features schema-gen --lib -- api_schema wire_schema
-          cargo run --locked --profile test --features schema-gen --bin rozi-api-schema
+          target/debug/rozi-api-schema
           git diff --exit-code docs/schema/ schemas/session-wire.schema.json
-      # Builds the sketch tool, which nothing else compiles: a change that breaks it fails here.
       # A gallery grid that no longer matches only warns. It shows agents what the dialogs look
       # like, and a new command or setting on master would otherwise fail every open pull request.
       - name: Check the dialog gallery
         if: ${{ !cancelled() }}
         run: |
-          cargo run --locked --profile test --features ui-snapshot --example ui_sketches -- dialogs
+          target/debug/examples/ui_sketches dialogs
           if ! git diff --quiet -- '.agents/skills/rozi-ui/references/dialogs/*.txt'; then
             git diff --stat -- '.agents/skills/rozi-ui/references/dialogs/*.txt'
             echo "::warning title=Dialog gallery is out of date::Regenerate it with: cargo run --features ui-snapshot --example ui_sketches -- dialogs"

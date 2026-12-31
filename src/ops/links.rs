@@ -30,20 +30,20 @@ pub(crate) fn handler<'a>(
 
 pub(crate) fn open(ctx: &mut Context<AppRoot>, source: PaneId, text: &str) -> Update {
     if let Ok(url) = url::Url::parse(text) {
-        if url.scheme() == "file"
-            && let Some(opener) = PathLinks::for_pane(&ctx.state, source).remote_url(&url)
-        {
-            return match opener {
-                Ok(opener) => open_with(ctx, source, text, opener, None, None),
-                Err(error) => failed(ctx, error),
-            };
-        }
         let file = if url.scheme() == "file" {
-            match url
-                .to_file_path()
-                .ok()
-                .and_then(|path| path.into_os_string().into_string().ok())
-            {
+            let links = PathLinks::for_pane(&ctx.state, source);
+            if let Some(opener) = links.remote_url(&url) {
+                return match opener {
+                    Ok(opener) => open_with(ctx, source, text, opener, None, None),
+                    Err(error) => failed(ctx, error),
+                };
+            }
+            // Only compare against the client's hostname for a local pane.
+            let path = match links.place {
+                PathPlace::Local { .. } => crate::platform::paths::local_file_url_path(&url),
+                _ => url.to_file_path().ok(),
+            };
+            match path.and_then(|path| path.into_os_string().into_string().ok()) {
                 Some(path) => Some(path),
                 None => {
                     return failed(ctx, "File URL cannot be represented as a path on this host");
@@ -1143,9 +1143,11 @@ mod tests {
             .terminal
             .cwd = Some(scratch.path().display().to_string());
         let dangerous = "https://example.test/$(touch should-not-exist);quoted'";
-        let file_url = url::Url::from_file_path(scratch.path().join("file with space"))
-            .unwrap()
-            .to_string();
+        let file_url = url::Url::from_file_path(scratch.path().join("file with space")).unwrap();
+        let mut named_url = file_url.clone();
+        named_url
+            .set_host(Some(&crate::platform::user::hostname().unwrap()))
+            .unwrap();
         std::fs::create_dir(scratch.path().join("src")).unwrap();
         std::fs::write(scratch.path().join("src/main.rs"), "").unwrap();
         let path = "./src/main.rs:12:3";
@@ -1153,6 +1155,7 @@ mod tests {
             (dangerous, None, TerminalLinkKind::Url),
             (dangerous, Some(HintKind::Url), TerminalLinkKind::Url),
             (file_url.as_str(), None, TerminalLinkKind::Hyperlink),
+            (named_url.as_str(), None, TerminalLinkKind::Hyperlink),
             (path, Some(HintKind::Path), TerminalLinkKind::Path),
             (path, None, TerminalLinkKind::Path),
             (

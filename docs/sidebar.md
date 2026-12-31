@@ -265,7 +265,7 @@ yourself, include `"launchers"` in the list.
 Click an installed agent or a saved command, or select it and press `Enter`, to open a pane
 beside the focused one. The list comes from the current session host, so switching to an SSH
 session shows that machine's launchers. Choose **Launch pane…** at the bottom to search
-the list or [edit local launchers](agents.md#open-an-agent).
+the list, choose a project with `Ctrl+P`, or [edit local launchers](agents.md#open-an-agent).
 
 ## Panes
 

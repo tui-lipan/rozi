@@ -162,6 +162,24 @@ impl SessionServer {
                 error: Some(error),
             };
         }
+        // A new command must never run in a different project if its directory vanished.
+        // Leave the recovery policy for restored panes and plain shells intact.
+        let effective_cwd = match request.cwd.as_deref() {
+            Some(cwd) if request.launch.is_some() && !retain_on_failure => {
+                if !Path::new(cwd).is_dir() {
+                    return ServerMessage::SpawnResult {
+                        pane_id: id,
+                        local: wire_local(owner),
+                        generation: request.generation,
+                        pid: None,
+                        ok: false,
+                        error: Some(format!("Launch directory unavailable: {cwd}")),
+                    };
+                }
+                Some(cwd.to_owned())
+            }
+            cwd => effective_spawn_cwd(cwd),
+        };
         // A live pane with this id already exists; refuse. An *exited* pane is replaced in place
         // so keep-open respawn (client re-sends `SpawnPane` with a fresh generation) works.
         if self
@@ -250,7 +268,6 @@ impl SessionServer {
                 .push(("ROZI_BIN".to_string(), path.display().to_string()));
         }
         crate::platform::environment::fill_default_locale(&mut request.env);
-        let effective_cwd = effective_spawn_cwd(request.cwd.as_deref());
         // Built per attempt rather than once, because a native agent resume that cannot start gets
         // a second one - the interactive shell - from the same directory and environment.
         let login_shell = self.settings.login_shell;

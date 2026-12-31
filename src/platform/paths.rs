@@ -1510,6 +1510,19 @@ impl PathFamily {
         }
     }
 
+    /// Paths typed for a session host may use different rules from the client OS.
+    pub(crate) fn is_absolute(self, path: &str) -> bool {
+        match self {
+            Self::Posix => path.starts_with('/'),
+            Self::Windows => {
+                path.starts_with(r"\\")
+                    || path.starts_with("//")
+                    || (is_windows_path_shape(path)
+                        && matches!(path.as_bytes().get(2), Some(b'/' | b'\\')))
+            }
+        }
+    }
+
     pub(crate) fn paths_equal(self, a: &str, b: &str) -> bool {
         match self {
             Self::Windows => a.eq_ignore_ascii_case(b),

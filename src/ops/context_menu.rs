@@ -53,6 +53,9 @@ pub enum ContextMenuMsg {
     WorkspaceBackground(crate::state::WorkspaceId, (u16, u16)),
     /// A pane's terminal reported its mouse selection.
     PaneSelection(PaneId, u64, Option<TerminalSelection>),
+    LauncherProjects,
+    ProjectQuery(Arc<str>),
+    ProjectChosen(Option<String>),
     LauncherChoose(usize),
     LauncherQuery(Arc<str>),
     LauncherSelect(usize),
@@ -125,6 +128,16 @@ pub(crate) fn handle(ctx: &mut Context<AppRoot>, msg: ContextMenuMsg) -> Update 
             }
             // Nothing on screen reads it until a menu opens.
             Update::none()
+        }
+        ContextMenuMsg::LauncherProjects => agents::projects(ctx),
+        ContextMenuMsg::ProjectChosen(path) => agents::finish_project(ctx, path),
+        ContextMenuMsg::ProjectQuery(query) => {
+            if let Some(picker) = ctx.state.launcher_picker.as_mut()
+                && picker.project_query.is_some()
+            {
+                picker.project_query = Some(query.to_string());
+            }
+            Update::full()
         }
         ContextMenuMsg::LauncherChoose(index) => agents::choose(ctx, index),
         ContextMenuMsg::LauncherQuery(query) => {

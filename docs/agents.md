@@ -38,9 +38,16 @@ saved commands on the session host. Press `Enter` to open one beside the focused
 You can also keep the [Launchers tab](sidebar.md#launchers) open in the sidebar.
 To jump to an agent already running, use [Agents](sessions.md#go-to-an-agent).
 
+The title shows where the program will start. Press `Ctrl+P` or click **project** to
+choose a checkout from any session on this host. You can also enter the full path of a
+folder, even outside Git. Press `Enter` to return to the launchers with that folder selected
+for this launch. `Esc` keeps the previous folder. A launch from the worktree picker already
+has a destination.
+
 You can also right-click a pane, an empty workspace, or the background of a
 [Spatial](layouts-and-panes.md#spatial) one and choose **Launch pane** to start an agent or
 a saved command. It opens beside that pane in its directory, or at that spot in Spatial.
+Choose **Launch pane → Choose project…** there to change the folder and keep the placement.
 The scratchpad's menu does not offer it.
 
 Highlight a launcher and press `Ctrl+E` to edit it. You can also choose **Launch pane →

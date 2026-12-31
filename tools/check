@@ -3,6 +3,10 @@
 set -eu
 cd "$(dirname "$0")/.."
 cargo fmt --all -- --check
-cargo test
+if command -v python3 >/dev/null 2>&1; then
+    python3 tools/test
+else
+    cargo test --no-fail-fast
+fi
 cargo clippy --all-targets -- -D warnings
 git diff --check

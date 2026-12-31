@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+"""Run the default Cargo suite, overlapping independent test binaries on Linux."""
+
+import json
+import os
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+
+def main():
+    if sys.argv[1:] not in ([], ["--locked"]):
+        sys.exit("usage: python3 tools/test [--locked]")
+    os.chdir(Path(__file__).resolve().parents[1])
+    cargo = ["cargo", "test", *sys.argv[1:]]
+    if (
+        sys.platform != "linux"
+        or "RUST_TEST_THREADS" in os.environ
+        or "CARGO_BUILD_TARGET" in os.environ
+        or any(k.startswith("CARGO_TARGET_") and k.endswith("_RUNNER") for k in os.environ)
+    ):
+        return subprocess.call([*cargo, "--no-fail-fast"])
+
+    build = subprocess.run(
+        [*cargo, "--no-run", "--message-format", "json-render-diagnostics"],
+        stdout=subprocess.PIPE,
+    )
+    if build.returncode:
+        return build.returncode
+
+    # Start long suites first. Leave the library's thousands of cases to libtest's default
+    # parallelism and limit the number of process-heavy integration cases running together.
+    first = {
+        "rozi",
+        "session_suite",
+        "session_actions_e2e",
+        "extension_runtime_remote_e2e",
+        "remote_bootstrap",
+        "ui_chrome_suite",
+    }
+    cpus = len(os.sched_getaffinity(0))
+    tests = []
+    for item in map(json.loads, build.stdout.splitlines()):
+        if not (item.get("executable") and item["profile"]["test"]):
+            continue
+        command = [item["executable"]]
+        if "test" in item["target"]["kind"]:
+            command.extend(["--test-threads", str(min(5, cpus))])
+        tests.append((item["target"]["name"], command))
+    if not tests:
+        sys.exit("Cargo reported no test binaries")
+
+    tests.sort(key=lambda test: test[0] not in first)
+    failed = False
+    with ThreadPoolExecutor(max_workers=min(6, cpus)) as pool:
+        jobs = [
+            pool.submit(subprocess.run, command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+            for _, command in tests
+        ]
+        for job in as_completed(jobs):
+            result = job.result()
+            print(f"Running {result.args[0]}")
+            print(result.stdout.decode(errors="replace"), flush=True)
+            if result.returncode:
+                print(f"{result.args[0]} exited with {result.returncode}", file=sys.stderr)
+                failed = True
+
+    return subprocess.call([*cargo, "--doc"]) or failed
+
+
+if __name__ == "__main__":
+    sys.exit(main())

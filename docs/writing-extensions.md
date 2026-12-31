@@ -122,7 +122,7 @@ Versions of `rozi` released before these fields existed reject a manifest that u
 unknown field. To stay loadable by those versions, leave them out.
 
 The manifest schema is [`schemas/extension.schema.json`](../schemas/extension.schema.json). One
-invalid command, service, agent, sidebar tab, context menu, navigation target, suggested keybinding, or setting
+invalid command, service, agent, sidebar tab, workbar segment, context menu, navigation target, suggested keybinding, or setting
 makes the whole extension invalid; `rozi` loads an extension whole or not at all.
 
 ## Commands
@@ -410,7 +410,9 @@ belongs to a retired generation, or that arrives from a different host.
 What the client honors depends on the command:
 
 - `pick`, `prompt`, `notify`, and `show-command`/`hide-command` work anywhere. Pickers, prompts,
-  and notifications from a remote host name that host.
+  and notifications from a remote host name that host. When the user invokes a
+  [picker action](control-protocol.md#actions) with `"copy":true`, rozi copies the IDs on
+  the machine showing the picker, even when the extension runs over SSH.
 - `sidebar publish` works anywhere, into the extension's own stream tabs. Its rows are headed with
   the process's host and, for a session-bound placement, its session.
 - `menu publish` works anywhere, into the extension's own stream menus. A process on another host
@@ -910,6 +912,37 @@ cannot leave a callable stale handler. These are static declarations; no extensi
 movement or terminal rendering. Check `rozi api describe` for `extension-link-handlers` before
 relying on this additive extension API 1 feature.
 
+## Workbar segments
+
+Add up to two live values to the [workbar](configuration.md#workbar). The
+[Docker example](../examples/extensions/docker/) counts running containers.
+
+```toml
+[[workbar_segments]]
+name = "running"
+command = 'python "{extension_dir}/bin/docker_tools.py" count'
+interval = 60
+color = "info"
+```
+
+| Field | Type | Default |
+| --- | --- | --- |
+| `name` | unique string matching `[a-z0-9_-]+` | required |
+| `command` | shell command string | required |
+| `interval` | seconds, at least 5 | `60` |
+| `color` | [workbar color role](configuration.md#workbar) | `neutral` |
+
+rozi runs the command through `command_shell` in the client's own directory. It receives the
+[extension environment](#runtime-environment), including `ROZI_BIN` and `ROZI_SOCKET` when
+available. Quote paths containing `{extension_dir}`. Switching sessions leaves the current value
+and refresh schedule in place.
+Each run has 5 seconds and a 64 KiB capture limit per stream. Only the first line of stdout
+appears. A blank first line, failure or timeout hides the segment. Reloading or disabling the
+extension clears the old value and stops its polls.
+
+Check `rozi api describe` for `extension-bar-segments`. Older versions reject manifests with
+`[[workbar_segments]]`. Set `min_rozi` to a release with that capability.
+
 ## Context menus
 
 Declare `[[context_menus]]` to add up to four rows or submenus to the right-click menus of panes,
@@ -986,7 +1019,7 @@ A placed process's rows show only while the session on screen is within its plac
 Every extension process receives `ROZI_EXTENSION_STATE_DIR`, a directory where the extension can
 keep files between runs. `rozi` creates it before starting the process, readable only by the user.
 It is the same directory for every process of the extension on one machine: commands, services,
-command tabs, link handlers, and [placed](#run-on-the-session-host) processes.
+command tabs, workbar segments, link handlers, and [placed](#run-on-the-session-host) processes.
 
 ```python
 import json, os
@@ -1049,7 +1082,7 @@ Ordinary `run` and `popup` commands and services do not receive these variables 
 `ROZI_SESSION_NAME` holds the name of the session a process works for. Client `exec` commands, link
 handlers, and command tabs receive the session on screen, and an `active-session` or
 `each-session` contribution receives its own session. It is empty when no session is attached.
-Services that run on the client and `each-host` services serve no single session and do not
+Workbar segments, client services and `each-host` services serve no single session and do not
 receive it. Renaming a session restarts its `active-session` and `each-session` services with
 the updated name.
 

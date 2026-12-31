@@ -46,8 +46,9 @@ otherwise in the configured `cwd`. See
 ## Native applications in Rozi Desktop
 
 On Unix, open an ordinary pane and run a fullscreen tui-lipan app built with
-`native-pane`. Desktop can draw the app's controls, shape text and show original
-image pixels. For example, run a compatible `opencode-tui` and press Ctrl+P.
+`native-pane`. With [Full effects](configuration.md#desktop), Desktop can draw
+the app's controls and show original image pixels. For example, run a compatible
+`opencode-tui` and press Ctrl+P.
 The command palette casts a shadow and dims only that pane. Pointer movement,
 trackpad scrolling and input method composition go directly to the visible app.
 Keyboard shortcuts and paste still work through the terminal.
@@ -300,7 +301,8 @@ working directory.
 
 `[pane] border_mode` chooses separate frames, merged frames, no frames, or split dividers. Merged
 frames join within a layer. The scratchpad sits above the workspace, so its frames do not join the
-tiles underneath.
+tiles underneath. In `rozi-desktop`, separate tiled borders run through the middle of their cells,
+leaving space between panes without taking rows or columns from the terminal.
 
 Separate settings choose the frame style for each kind of pane and for pickers:
 

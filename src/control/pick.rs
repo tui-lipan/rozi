@@ -57,6 +57,9 @@ pub struct PickAction {
     /// and moving the highlight disarms it.
     #[serde(default)]
     pub confirm: bool,
+    /// Copy the marked IDs or the highlighted ID on the client when this action fires.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub copy: bool,
 }
 
 /// How a pick action describes the stacked text prompt.
@@ -123,5 +126,43 @@ impl PickPromptSpec {
             Self::Title(_) => false,
             Self::Fields(fields) => fields.masked,
         }
+    }
+}
+
+#[derive(Clone, Debug, Default, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PickPreviewKind {
+    #[default]
+    Text,
+    Diff,
+}
+
+#[derive(Clone, Debug, serde::Deserialize)]
+pub struct PickPreview {
+    pub id: String,
+    #[serde(default)]
+    pub kind: PickPreviewKind,
+    pub text: String,
+}
+
+impl PickPreview {
+    /// Keep terminal controls out of both renderers, including C1 escapes. Expand tabs
+    /// before applying the byte limit, so an input full of tabs still fits.
+    pub(crate) fn sanitize(&mut self) {
+        const LIMIT: usize = 64 * 1024;
+        let mut text = String::new();
+        for ch in self.text.chars() {
+            match ch {
+                '\t' => text.push_str("    "),
+                '\n' => text.push(ch),
+                c if c.is_control() => continue,
+                c => text.push(c),
+            }
+            if text.len() >= LIMIT {
+                text.truncate(text.floor_char_boundary(LIMIT));
+                break;
+            }
+        }
+        self.text = text;
     }
 }

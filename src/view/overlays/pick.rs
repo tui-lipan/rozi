@@ -31,7 +31,7 @@ struct PickItem {
 /// entirely. The label is the thing being chosen between, so it is served first; the description
 /// takes what is left, loses its tail to an ellipsis, and is dropped outright when the remainder is
 /// too small to carry meaning.
-pub(super) fn fit_description(label: &str, description: &str, width: u16) -> String {
+pub(crate) fn fit_description(label: &str, description: &str, width: u16) -> String {
     let available = usize::from(width).saturating_sub(PICK_ROW_CHROME);
     let budget = available
         .saturating_sub(label.chars().count())
@@ -154,7 +154,9 @@ pub(crate) fn pick_overlay(ctx: &Context<AppRoot>) -> Element {
             .find(|(_, row)| row.id.as_ref().unwrap_or(&row.label) == armed)
             .map(|(index, row)| item_value(index, row))
     });
-    let mut actions = vec![
+    let mut actions = vec![if !page.marked.is_empty() {
+        OverlayAction::new("enter", "select", Msg::PickSubmitMarks, true)
+    } else {
         OverlayAction::new(
             "enter",
             "select",
@@ -163,8 +165,8 @@ pub(crate) fn pick_overlay(ctx: &Context<AppRoot>) -> Element {
                 .get(page.selected)
                 .is_some_and(|row| row.disabled.is_none()),
         )
-        .hint_only(),
-    ];
+        .hint_only()
+    }];
     actions.extend(
         pick.actions
             .iter()
@@ -188,6 +190,43 @@ pub(crate) fn pick_overlay(ctx: &Context<AppRoot>) -> Element {
                 })
             }),
     );
+
+    if pick.multi
+        && !actions.iter().any(|a| {
+            a.key
+                .matches_sequence(&[KeyEvent::new(KeyCode::Char('t'), KeyMods::CTRL)])
+        })
+    {
+        // Advance in display order, which can differ from both snapshot and search order.
+        let items: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| match entry {
+                SearchEntry::Item(item) => Some(item.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut order = tui_lipan::rank_search_palette_indices_with_mode(
+            &items,
+            &page.query,
+            tui_lipan::SearchMatchMode::Hybrid,
+            |_, _, score| score as f64,
+        );
+        if has_groups || !rank {
+            order.sort_unstable();
+        } else {
+            order.sort_by_key(|&i| std::cmp::Reverse(items[i].priority));
+        }
+        let next = order
+            .windows(2)
+            .find(|pair| items[pair[0]].value.index == page.selected)
+            .map(|pair| items[pair[1]].value.index);
+        actions.push(OverlayAction::new(
+            "ctrl-t",
+            "mark",
+            Msg::PickMark(next),
+            true,
+        ));
+    }
 
     let mut palette = OverlayPalette::new(title, pick_key(), Msg::ClosePick, width)
         .entries(entries)
@@ -245,6 +284,24 @@ pub(crate) fn pick_overlay(ctx: &Context<AppRoot>) -> Element {
             ctx.link()
                 .callback(|event: SearchEvent<PickItem>| Msg::PickActivate(event.item.value.index)),
         );
+    if pick.multi {
+        let marks = page.marked.clone();
+        let accent = fg_only(&ctx.state.theme.accent);
+        // Keep the same modal tree as the first mark appears and the last disappears.
+        let count = match marks.len() {
+            0 => String::new(),
+            n => format!("{n} marked"),
+        };
+        palette = palette
+            .header_right(count)
+            .item_gutter(Arc::new(move |item, _| {
+                let marked = marks.iter().any(|id| id == item.value.id.as_ref());
+                Some(tui_lipan::ListItemGutter::from_spans([Span::new(
+                    if marked { "● " } else { "  " },
+                )
+                .style(accent)]))
+            }));
+    }
     if let Some(text) = pick_empty_text(pick) {
         palette = palette.empty_text(text);
     }
@@ -255,7 +312,67 @@ pub(crate) fn pick_overlay(ctx: &Context<AppRoot>) -> Element {
             Msg::PickTabSelected,
         ));
     }
+    if let Some(preview) = &pick.preview {
+        let Some(extra) = pick.preview_width(ctx.viewport().w) else {
+            return palette.render_with_preview(ctx, Some((0, Text::new("").into())));
+        };
+        let offset = preview.offset;
+        palette = palette.fallback_interceptor(ctx.link().key_handler(move |key| {
+            if key.mods != KeyMods::ALT {
+                return None;
+            }
+            match key.code {
+                KeyCode::Up => Some(Msg::PickPreviewScroll(offset.saturating_sub(1))),
+                KeyCode::Down => Some(Msg::PickPreviewScroll(offset.saturating_add(1))),
+                _ => None,
+            }
+        }));
+        return palette.render_with_preview(ctx, Some((extra, preview_panel(ctx, preview))));
+    }
     palette.render(ctx)
+}
+
+fn preview_panel(ctx: &Context<AppRoot>, preview: &crate::state::PickPreviewState) -> Element {
+    use crate::control::pick::PickPreviewKind;
+    use tui_lipan::{DiffView, DiffViewMode, ScrollEvent};
+
+    let theme = &ctx.state.theme;
+    let document = DocumentView::new("")
+        .focusable(false)
+        .tab_stop(false)
+        .wrap(true)
+        .style(fg_only(&theme.primary));
+    let Some(content) = &preview.content else {
+        return document.into();
+    };
+    // A single viewport owns scrolling in both modes and reports a clamped offset
+    // when the user reaches the end or the producer sends a shorter answer.
+    let scroll = match content.kind {
+        PickPreviewKind::Text => ScrollView::new().child(
+            document
+                .value(content.text.as_str())
+                .padding((0, 1))
+                .height(Length::Auto)
+                .scrollbar(false)
+                .scroll_wheel(false),
+        ),
+        PickPreviewKind::Diff => DiffView::from_patch(content.text.as_str())
+            .mode(DiffViewMode::Unified)
+            .document_view(document)
+            .diff_style(theme.diff)
+            .line_numbers(true)
+            .panels_border(false)
+            .into_scroll_view(),
+    };
+    scroll
+        .border(false)
+        .offset(preview.offset)
+        .scrollbar_config(modal_scrollbar_config(theme))
+        .on_scroll(
+            ctx.link()
+                .callback(|event: ScrollEvent| Msg::PickPreviewScroll(event.offset)),
+        )
+        .into()
 }
 
 fn pick_empty_text(pick: &crate::state::PickState) -> Option<&str> {
@@ -266,8 +383,7 @@ fn pick_empty_text(pick: &crate::state::PickState) -> Option<&str> {
     }
 }
 
-/// The text prompt an action raised. Rendered above the picker, which stays mounted underneath so
-/// cancelling returns to the list with its query and highlight intact.
+/// The text prompt an action raised. Dismissing it restores the picker.
 pub(crate) fn pick_prompt_overlay(ctx: &Context<AppRoot>) -> Element {
     let Some(prompt) = ctx
         .state

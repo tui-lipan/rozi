@@ -575,6 +575,14 @@ impl<'a, T: Clone + PartialEq + 'static> OverlayPalette<'a, T> {
     }
 
     pub(crate) fn render(self, ctx: &Context<AppRoot>) -> Element {
+        self.render_with_preview(ctx, None)
+    }
+
+    pub(crate) fn render_with_preview(
+        self,
+        ctx: &Context<AppRoot>,
+        preview: Option<(u16, Element)>,
+    ) -> Element {
         let Self {
             title,
             header_right,
@@ -687,7 +695,28 @@ impl<'a, T: Clone + PartialEq + 'static> OverlayPalette<'a, T> {
         } else if let Some(reset_key) = reset_key {
             palette = palette.reset_key(reset_key);
         }
-        body = body.child(palette);
+        let mut width = width;
+        // Keep the search field mounted across resizes, even when the side panel disappears.
+        if let Some((extra, panel)) = preview {
+            let row = if extra == 0 {
+                HStack::new().height(Length::Auto).child(palette)
+            } else {
+                let list = palette
+                    .width(Length::Px(width.saturating_sub(2)))
+                    .height(Length::Flex(1));
+                width += extra;
+                let height =
+                    (ctx.viewport().h * ACTION_PALETTE_MAX_HEIGHT_PERCENT / 100).saturating_sub(2);
+                body = body.height(Length::Px(height));
+                HStack::new()
+                    .child(list)
+                    .child(Divider::vertical().style(fg_only(&ctx.state.theme.border)))
+                    .child(panel)
+            };
+            body = body.child(row);
+        } else {
+            body = body.child(palette);
+        }
         if let Some(detail) = detail {
             body = body.child(detail);
         }

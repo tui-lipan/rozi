@@ -104,6 +104,8 @@
 #effects = "full"
 # Desktop borders and titlebars for "all" panes, "floating" panes only, or "off".
 #pane_effects = "all"
+# Round the outer corners of a padded workbar with its background on and full effects.
+#rounded_workbar = true
 # Floating pane opacity with pane effects enabled. Dragging uses the inactive value.
 #floating_active_opacity = 1.0
 #floating_inactive_opacity = 0.9
@@ -172,7 +174,7 @@
 # "border" and "integrated" give back the terminal row that "bar" and "inset" cost.
 #titlebar = "bar"
 # On panes with desktop effects, leave a small gap between a bar and its separate frame.
-#detached_titlebar = false
+#detached_titlebar = true
 # separate = one frame per pane, merged = shared junctions between neighbors,
 # none = no frames, dividers = lines along internal splits only.
 #border_mode = "separate"
@@ -206,8 +208,8 @@
 # sides; arrays are [vertical, horizontal] or [top, right, bottom, left]. Each side is
 # clamped to 8, and every cell costs usable terminal space.
 #padding = 0
-# End caps for the filled bar/integrated titlebars: padded, half (block caps), round or arrow
-# (powerline caps, which need a Nerd Font).
+# End caps for the filled bar/integrated titlebars include padded, half (block caps),
+# slant, trapezoid, round and arrow. Round and arrow need a Nerd Font.
 #title_style = "padded"
 # End caps for workbar badges - the title chip and the PREFIX/RESIZE/COPY chips.
 # Same values as title_style except "half".
@@ -624,6 +626,9 @@
 #left = ["title", "workspaces"]
 #center = []
 #right = ["location", "session"]
+# Extension segments start on the right. Move one by listing its ID, such as "docker.running",
+# in a section, or hide it and stop polling by adding its ID to hidden_segments.
+#hidden_segments = []
 # strftime format, read only by a clock segment. A clock enables a once-a-second repaint;
 # without one the workbar never wakes an idle app.
 #clock_format = "%H:%M"

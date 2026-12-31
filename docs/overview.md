@@ -65,6 +65,7 @@ See [Sessions](sessions.md), [Remote sessions](remote.md), [Profiles](profiles.m
 - Use independent left and right sidebars with up to three panels each to browse panes, sessions,
   files, Git changes, and coding-agent activity. Resize panels, move tabs between docks, and manage
   hidden or unavailable tabs through a searchable picker.
+- Show live counts from extensions in the [workbar](configuration.md#workbar).
 - Add [right-click commands](configuration.md#context_menus) for files and directories in the sidebar.
 - Start an installed agent or saved command from the right-click menu or [Launchers tab](sidebar.md#launchers).
 - See at a glance whether each coding agent is working, blocked on your input, or finished.
@@ -113,7 +114,7 @@ See [Configuration](configuration.md), [Keybindings](keybindings.md), and [Theme
   [Record a pane or the UI](recording.md).
 - Run hooks when pane, focus, workspace, session, or profile events occur.
 - Build extensions with static navigation targets plus out-of-process commands, services, tabbed
-  pickers, activity rows, and notifications.
+  [pickers](control.md#pickers) with previews and multiple selection, activity rows, and notifications.
 - Place an extension's commands, services, and sidebar tabs on the host of an attached session, so
   they run on a remote machine from a verified copy of the extension and reach your client only
   through rozi. See [Run on the session host](writing-extensions.md#run-on-the-session-host).

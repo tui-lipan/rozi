@@ -65,6 +65,8 @@ pub enum ControlCapability {
     DetachedSessionCreate,
     /// Extension manifests accept link handlers.
     ExtensionLinkHandlers,
+    /// Extension manifests accept `[[workbar_segments]]`.
+    ExtensionBarSegments,
     /// This host's extension runtime gives every process it starts a state directory on that host.
     ExtensionStateDir,
     /// Context menus accept file, directory and git-file targets in the sidebar.
@@ -79,6 +81,9 @@ pub enum ControlCapability {
     PaneReveal,
     /// A client places linked tiles in workspaces and shares named sets of links through a session.
     LinkedWorkspaces,
+    PickCopy,
+    PickMulti,
+    PickPreview,
     /// A pick action's prompt object honors `from_query`, starting from the picker's filter text. An
     /// older binary ignores the field and starts from `value`.
     PickPromptFromQuery,
@@ -156,7 +161,7 @@ pub enum ControlCapability {
 
 impl ControlCapability {
     /// Every control capability this binary has, in name order.
-    pub const ALL: [ControlCapability; 57] = [
+    pub const ALL: [ControlCapability; 61] = [
         ControlCapability::AgentAnswers,
         ControlCapability::AgentAskNoReply,
         ControlCapability::AgentAskNow,
@@ -179,6 +184,7 @@ impl ControlCapability {
         ControlCapability::CommandVisibility,
         ControlCapability::ContextMenus,
         ControlCapability::DetachedSessionCreate,
+        ControlCapability::ExtensionBarSegments,
         ControlCapability::ExtensionLinkHandlers,
         ControlCapability::ExtensionStateDir,
         ControlCapability::FileContextMenus,
@@ -188,6 +194,9 @@ impl ControlCapability {
         ControlCapability::PaneControl,
         ControlCapability::PaneReveal,
         ControlCapability::PaneTransfer,
+        ControlCapability::PickCopy,
+        ControlCapability::PickMulti,
+        ControlCapability::PickPreview,
         ControlCapability::PickPromptFromQuery,
         ControlCapability::PickQueryEvents,
         ControlCapability::PortForwarding,
@@ -241,6 +250,7 @@ impl ControlCapability {
             ControlCapability::CommandVisibility => "command-visibility",
             ControlCapability::ContextMenus => "context-menus",
             ControlCapability::DetachedSessionCreate => "detached-session-create",
+            ControlCapability::ExtensionBarSegments => "extension-bar-segments",
             ControlCapability::ExtensionLinkHandlers => "extension-link-handlers",
             ControlCapability::ExtensionStateDir => "extension-state-dir",
             ControlCapability::FileContextMenus => "file-context-menus",
@@ -249,6 +259,9 @@ impl ControlCapability {
             ControlCapability::PaneControl => "pane-control",
             ControlCapability::PaneReveal => "pane-reveal",
             ControlCapability::LinkedWorkspaces => "linked-workspaces",
+            ControlCapability::PickCopy => "pick-copy",
+            ControlCapability::PickMulti => "pick-multi",
+            ControlCapability::PickPreview => "pick-preview",
             ControlCapability::PickPromptFromQuery => "pick-prompt-from-query",
             ControlCapability::PickQueryEvents => "pick-query-events",
             ControlCapability::PortForwarding => "port-forwarding",

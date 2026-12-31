@@ -847,6 +847,8 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             tabs,
             tab,
             report_query,
+            preview,
+            multi,
             extension,
             worker,
             sender,
@@ -871,6 +873,8 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
                     tabs,
                     tab,
                     report_query,
+                    preview,
+                    multi,
                     extension,
                 },
                 sender,
@@ -905,11 +909,18 @@ fn handle_msg_inner(_app: &mut AppRoot, msg: Msg, ctx: &mut Context<AppRoot>) ->
             rows,
             query_seq,
         } => crate::ops::pick::rows_reported(ctx, id, tab, rows, query_seq),
+        Msg::PickPreviewReported { id, tab, preview } => {
+            crate::ops::pick::preview_reported(ctx, id, tab, preview)
+        }
+        Msg::PickPreviewDue(id, revision) => crate::ops::pick::preview_due(ctx, id, revision),
+        Msg::PickPreviewScroll(offset) => crate::ops::pick::scroll_preview(ctx, offset),
         Msg::PickTabSelected(index) => crate::ops::pick::tab_selected(ctx, index),
         Msg::PickStreamClosed { id } => crate::ops::pick::stream_closed(ctx, id),
         Msg::ClosePick => crate::ops::pick::close_pick(ctx),
         Msg::PickSelect(index) => crate::ops::pick::pick_select(ctx, index),
-        Msg::PickActivate(index) => crate::ops::pick::pick_activate(ctx, index),
+        Msg::PickMark(next) => crate::ops::pick::toggle_mark(ctx, next),
+        Msg::PickSubmitMarks => crate::ops::pick::pick_activate(ctx, None),
+        Msg::PickActivate(index) => crate::ops::pick::pick_activate(ctx, Some(index)),
         Msg::ServicesTick { epoch } => services::handle_tick(ctx, epoch),
         Msg::ServiceRestartDue { .. } => Update::none(),
         Msg::SessionConnected {

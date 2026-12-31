@@ -95,17 +95,19 @@ pub(crate) fn provenance_is_active(
 }
 
 fn inject_generation_env(config: &mut Config, generations: &HashMap<String, String>) {
-    for command in &mut config.commands {
-        let Some(id) = extension_id_from_pairs(&command.env) else {
+    let commands = config.commands.iter_mut().map(|command| &mut command.env);
+    let segments = config
+        .workbar
+        .extension_segments
+        .iter_mut()
+        .map(|segment| &mut segment.env);
+    for env in commands.chain(segments) {
+        let Some(id) = extension_id_from_pairs(env) else {
             continue;
         };
         if let Some(generation) = generations.get(id) {
-            command
-                .env
-                .retain(|(key, _)| key.as_str() != GENERATION_ENV);
-            command
-                .env
-                .push((GENERATION_ENV.to_string(), generation.clone()));
+            env.retain(|(key, _)| key.as_str() != GENERATION_ENV);
+            env.push((GENERATION_ENV.to_string(), generation.clone()));
         }
     }
     for service in &mut config.services {

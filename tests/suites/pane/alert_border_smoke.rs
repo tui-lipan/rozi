@@ -226,6 +226,7 @@ fn alert_paint_chooses_between_the_frame_and_a_faint_content_tint() {
 
         let frame = render(PaneBorderMode::Separate, PaneAlertPaint::Border);
         let (calm, blocked) = interiors(&frame);
+        let border_bg = frame.cells[9 * 30 + 29].bg;
         assert!(frame.cells.iter().any(|cell| cell.fg == alert));
         assert_eq!(
             calm.bg, blocked.bg,
@@ -255,6 +256,11 @@ fn alert_paint_chooses_between_the_frame_and_a_faint_content_tint() {
         let (calm, blocked) = interiors(&frame);
         // The wash reaches the frame on every side, not just the grid the shell has drawn on.
         let at = |x: u16, y: u16| frame.cells[usize::from(y) * 30 + usize::from(x)].clone();
+        assert_eq!(
+            at(29, 9).bg,
+            border_bg,
+            "a terminal border cell must not carry the content tint outside its stroke"
+        );
         for (x, y) in [(19, 1), (28, 1), (19, 8), (28, 8)] {
             assert_eq!(
                 at(x, y).bg,
@@ -264,6 +270,52 @@ fn alert_paint_chooses_between_the_frame_and_a_faint_content_tint() {
         }
         assert!(frame.cells.iter().any(|cell| cell.fg == alert));
         assert_ne!(calm.bg, blocked.bg);
+    });
+}
+
+#[test]
+fn filled_title_and_caps_breathe_with_the_alert_even_without_a_frame() {
+    use rozi::pane::chrome::PaneTitlebarMode;
+    use rozi::state::{PaneAlertPaint, ThemePreset};
+
+    rozi::test_support::on_deeper_stack(|| {
+        rozi::test_support::isolate_user_dirs();
+        for (mode, titlebar) in [
+            (PaneBorderMode::Merged, PaneTitlebarMode::Bar),
+            (PaneBorderMode::None, PaneTitlebarMode::Integrated),
+        ] {
+            let mut backend = backend(mode);
+            let state = backend.state_mut();
+            state.config.pane.show_titles = true;
+            state.config.pane.titlebar = titlebar;
+            state.config.pane.title_style = tui_lipan::CapStyle::Half;
+            state.config.pane.highlight_focused_titlebar = false;
+            breathing_config(&mut backend, PaneAlertPaint::Border);
+            backend.state_mut().theme = ThemePreset::ROZI.theme();
+            backend.render();
+            let base = Color::hex_u24(0x2d314d);
+            let alert = backend.state().theme.status.warning;
+            assert_eq!(backend.capture_frame().cells[22].bg, base);
+            block_second(&mut backend);
+            arm(&mut backend, std::time::Duration::ZERO);
+            for strength in [0.30, 0.15] {
+                if strength == 0.15 {
+                    first_turn(&mut backend);
+                    backend.advance(half_period(&backend));
+                    backend.pump().unwrap();
+                }
+                backend.render();
+                let frame = backend.capture_frame();
+                let expected = base.blend_toward(alert, strength);
+                assert_eq!(frame.cells[7].bg, base);
+                assert_eq!(frame.cells[22].bg, expected, "{mode:?} at {strength}");
+                assert_eq!(frame.cells[29].fg, expected, "right cap");
+                if mode == PaneBorderMode::Merged {
+                    let seam = frame.cells[..22].iter().find(|c| c.symbol == "▌").unwrap();
+                    assert_eq!((seam.fg, seam.bg), (base, expected));
+                }
+            }
+        }
     });
 }
 

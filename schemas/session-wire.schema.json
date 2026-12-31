@@ -5796,12 +5796,18 @@
                 "null"
               ]
             },
+            "multi": {
+              "type": "boolean"
+            },
             "placeholder": {
               "default": null,
               "type": [
                 "string",
                 "null"
               ]
+            },
+            "preview": {
+              "type": "boolean"
             },
             "report_query": {
               "description": "Report the filter text as `{\"query\":…,\"query_seq\":N}` each time it changes, so the\ncaller can send rows for it: the way past the row limit for a list too long to send\nwhole. A row snapshot that echoes an older `query_seq` is dropped.",
@@ -7776,6 +7782,10 @@
         "confirm": {
           "default": false,
           "description": "Require a second press to fire, the way the session and profile pickers arm a kill or a\ndelete. The armed row is struck through in the error colour with an `again to <label>` cue,\nand moving the highlight disarms it.",
+          "type": "boolean"
+        },
+        "copy": {
+          "description": "Copy the marked IDs or the highlighted ID on the client when this action fires.",
           "type": "boolean"
         },
         "id": {

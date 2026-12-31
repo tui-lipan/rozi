@@ -404,7 +404,18 @@ fn run_pick_stream(
             continue;
         }
         if let Ok(report) = serde_json::from_str::<PickReport>(&line) {
-            let mut rows = report.rows;
+            if let Some(mut preview) = report.preview {
+                preview.sanitize();
+                link.send(Msg::PickPreviewReported {
+                    id,
+                    tab: report.tab,
+                    preview,
+                });
+                continue;
+            }
+            let Some(mut rows) = report.rows else {
+                continue;
+            };
             rows.truncate(MAX_PICK_ROWS);
             link.send(Msg::PickRowsReported {
                 id,
@@ -436,7 +447,8 @@ struct PickReport {
     #[serde(default)]
     tab: Option<String>,
     #[serde(default)]
-    rows: Vec<crate::control::pick::PickRow>,
+    rows: Option<Vec<crate::control::pick::PickRow>>,
+    preview: Option<crate::control::pick::PickPreview>,
     /// The `query_seq` of the search text these rows answer. Rows for text that has since
     /// changed are dropped; rows without it always apply.
     #[serde(default)]
@@ -797,6 +809,8 @@ pub(crate) fn serve_connection(
         tabs,
         tab,
         report_query,
+        preview,
+        multi,
     } = &request.command
     {
         let id = next_pick_id();
@@ -810,6 +824,8 @@ pub(crate) fn serve_connection(
             tabs: tabs.clone(),
             tab: tab.clone(),
             report_query: *report_query,
+            preview: *preview,
+            multi: *multi,
             extension: request.extension.clone(),
             worker,
             sender,

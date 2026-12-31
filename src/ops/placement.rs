@@ -1223,12 +1223,8 @@ pub(crate) fn placed_command(
 /// The directory a process on the session on screen's host starts in: the focused pane's, as that
 /// host sees it.
 fn session_cwd(state: &State) -> SpawnCwd {
-    let path = if state.current().remote_host.is_some() {
-        crate::pane::lifecycle::focused_spawn_cwd(state)
-    } else {
-        crate::pane::lifecycle::focused_local_cwd(state)
-    };
-    path.map_or(SpawnCwd::Inherit, |path| SpawnCwd::Host { path })
+    crate::pane::lifecycle::session_spawn_cwd(state)
+        .map_or(SpawnCwd::Inherit, |path| SpawnCwd::Host { path })
 }
 
 /// Run a command placed on the active session: on the host of the session on screen, in its
@@ -1555,12 +1551,39 @@ mod tests {
     use crate::extension_runtime::protocol::Launch;
     use crate::session::remote::RemoteTarget;
     use crate::state::{PendingLaunch, WorkerBinding};
-    use tui_lipan::TestBackend;
+    use tui_lipan::{FloatRect, TestBackend};
 
     const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
     fn host(name: &str) -> HostKey {
         HostKey::Remote(RemoteTarget::Alias(name.to_string()))
+    }
+
+    #[test]
+    fn placed_commands_follow_the_scratchpad_only_for_local_sessions() {
+        let mut state = State::new(crate::config::Config::default(), Theme::default());
+        let mut scratch = crate::state::Pane::new_local(101, 100, FloatRect::default());
+        scratch.terminal.cwd = Some("/client".into());
+        state.scratch.panes.push(scratch);
+        state.scratch.focused_pane = Some(101);
+        state.scratch_visible = true;
+        assert_eq!(
+            session_cwd(&state),
+            SpawnCwd::Host {
+                path: "/client".into()
+            }
+        );
+
+        state.current_mut().remote_host = Some("pc".into());
+        state.current_mut().workspaces[0].panes[0].identity.cwd = None;
+        assert_eq!(session_cwd(&state), SpawnCwd::Inherit);
+        state.current_mut().workspaces[0].panes[0].terminal.cwd = Some("/remote/repo".into());
+        assert_eq!(
+            session_cwd(&state),
+            SpawnCwd::Host {
+                path: "/remote/repo".into()
+            }
+        );
     }
 
     /// Two hosts, each with a launch of the same bundle waiting to stage.

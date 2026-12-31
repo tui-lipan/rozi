@@ -31,27 +31,23 @@ pub(crate) fn focused_local_cwd_ref(state: &State) -> Option<&str> {
     if state.current().remote_host.is_some() {
         return None;
     }
-    let workspace = state.active_workspace_ref();
-    workspace
-        .focused_pane
-        .and_then(|id| workspace.panes.iter().find(|pane| pane.id == id))
-        .and_then(|pane| pane.local_cwd_ref())
+    focused_server_cwd_ref(state)
+}
+
+/// The scratchpad runs on the client. A remote server follows its own workspace.
+pub(crate) fn focused_server_pane(state: &State) -> Option<&Pane> {
+    let workspace = if state.current().remote_host.is_some() {
+        state.current().active_workspace_ref()
+    } else {
+        state.active_workspace_ref()
+    };
+    let id = workspace.focused_pane?;
+    workspace.panes.iter().find(|pane| pane.id == id)
 }
 
 /// The focused pane's directory as the session server sees it, without allocating.
-///
-/// Local attach: the same thing [`focused_local_cwd_ref`] returns. Remote attach: the
-/// server-relative path, which is what the sidebar file tree roots itself at and asks the server to
-/// list. See [`Pane::server_cwd_ref`].
 pub(crate) fn focused_server_cwd_ref(state: &State) -> Option<&str> {
-    if state.current().remote_host.is_none() {
-        return focused_local_cwd_ref(state);
-    }
-    let workspace = state.active_workspace_ref();
-    workspace
-        .focused_pane
-        .and_then(|id| workspace.panes.iter().find(|pane| pane.id == id))
-        .and_then(|pane| pane.server_cwd_ref())
+    focused_server_pane(state)?.server_cwd_ref()
 }
 
 /// Cwd to send with a server spawn request. Under `--remote`, inherits the server-relative path.
@@ -74,17 +70,7 @@ pub(crate) fn focused_spawn_cwd(state: &State) -> Option<String> {
 /// directory is on this machine, so under `--remote` it stands aside for the session's own focused
 /// pane.
 pub(crate) fn session_spawn_cwd(state: &State) -> Option<String> {
-    if state.current().remote_host.is_none() || !state.scratch_visible {
-        return focused_spawn_cwd(state);
-    }
-    let workspace = &state.current().workspaces[state.current().active_workspace];
-    let focused = workspace.focused_pane?;
-    workspace
-        .panes
-        .iter()
-        .find(|pane| pane.id == focused)?
-        .server_cwd_ref()
-        .map(str::to_string)
+    focused_server_cwd_ref(state).map(str::to_string)
 }
 
 /// [`focused_spawn_cwd`] for pane `id`, focused or not.

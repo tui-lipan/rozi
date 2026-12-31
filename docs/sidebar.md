@@ -352,8 +352,9 @@ shows the 1,000 closest matches, and when more entries match, the count beside t
 whole repository containing it, **Line counts**, and **Entry limit**. See
 [Tab settings](#tab-settings).
 
-In a remote session, the listing comes from the remote host, and search covers only directories you
-have already expanded.
+In a remote session, Files and Git follow the remote pane even while the local scratchpad is open.
+Close the scratchpad before using a file's `on_click` action with `run`. Remote search covers only
+directories you have already expanded.
 
 ## Git
 

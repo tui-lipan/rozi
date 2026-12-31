@@ -2712,6 +2712,144 @@ fn remote_tree_showing(
     (backend, outbound)
 }
 
+#[test]
+fn nested_ssh_keeps_the_remote_tree_on_the_session_host() {
+    crate::test_support::on_large_stack(|| {
+        let (mut backend, outbound) = remote_tree_showing("loaded.rs");
+        let pane = &mut backend.state_mut().current_mut().workspaces[0].panes[0];
+        pane.identity.cwd = Some("/launch".into());
+        pane.terminal.cwd = Some("/other/repo".into());
+        pane.terminal.cwd_host = Some("other".into());
+        pane.terminal.project_root = Some("/other".into());
+        sync_tree_frame(&mut backend);
+        assert_eq!(listed_directories(&outbound), ["/launch"]);
+        assert_eq!(backend.state().sidebar.tree_repo, None);
+        assert_eq!(
+            crate::pane::lifecycle::session_spawn_cwd(backend.state()).as_deref(),
+            Some("/launch")
+        );
+    });
+}
+
+#[test]
+fn remote_changes_follow_the_repository_even_when_only_the_root_changes() {
+    use crate::config::SidebarTreeRoot;
+    use crate::session::protocol::{WireChange, WireChangeState};
+    crate::test_support::on_large_stack(|| {
+        let (mut backend, _outbound) = remote_tree_showing("loaded.rs");
+        backend.state_mut().current_mut().workspaces[0].panes[0]
+            .terminal
+            .project_root = Some("/remote".into());
+        sync_tree_frame(&mut backend);
+        let sidebar = &backend.state().sidebar;
+        assert_eq!(sidebar.tree_root(SidebarTreeRoot::Repo), Some("/remote"));
+        assert_eq!(
+            sidebar.tree_root(SidebarTreeRoot::Cwd),
+            Some("/remote/repo")
+        );
+        assert!(frame_shows(&mut backend, "loaded.rs"));
+        backend
+            .dispatch(crate::Msg::SessionChangeListing {
+                epoch: backend.state().runtime_epoch,
+                root: "/remote".into(),
+                changes: ["other.rs", "repo/loaded.rs"]
+                    .map(|path| WireChange {
+                        path: path.into(),
+                        state: WireChangeState::Modified,
+                        staged: false,
+                    })
+                    .into(),
+                error: None,
+            })
+            .unwrap();
+        let changes = &backend.state().sidebar.tree_changes;
+        assert_eq!(&*changes[0].path, "/remote/other.rs");
+        assert_eq!(&*changes[1].path, "/remote/repo/loaded.rs");
+    });
+}
+
+#[test]
+fn remote_untracked_directory_is_a_directory_in_the_git_tree() {
+    use crate::session::protocol::{WireChange, WireChangeState};
+    crate::test_support::on_large_stack(|| {
+        let (mut backend, _outbound) = remote_tree_showing("loaded.rs");
+        backend
+            .dispatch(crate::Msg::SessionChangeListing {
+                epoch: backend.state().runtime_epoch,
+                root: "/remote/repo".into(),
+                changes: vec![WireChange {
+                    path: "folder/".into(),
+                    state: WireChangeState::Untracked,
+                    staged: true,
+                }],
+                error: None,
+            })
+            .unwrap();
+        assert_eq!(
+            backend.state().sidebar.tree_changes[0].kind,
+            Some(tui_lipan::FileKind::Directory)
+        );
+    });
+}
+
+#[test]
+fn remote_tree_run_refuses_to_open_a_local_scratch_pane() {
+    crate::test_support::on_large_stack(|| {
+        let (mut backend, _outbound) = remote_tree_showing("loaded.rs");
+        let state = backend.state_mut();
+        let SidebarTab::Tree { config, .. } = &mut state.config.sidebar.tabs[0] else {
+            unreachable!()
+        };
+        config.on_click = Some(UserCommandAction::run("editor"));
+        state.current_mut().session_attached = true;
+        state
+            .scratch
+            .panes
+            .push(Pane::new_local(101, 100, FloatRect::default()));
+        crate::layout::tiling::append_tiled_window(&mut state.scratch, 101);
+        state.scratch.focused_pane = Some(101);
+        state.scratch_visible = true;
+        backend
+            .dispatch(crate::Msg::SidebarTreeActivate {
+                config_epoch: backend.state().sidebar.config_epoch,
+                tab_id: SidebarTabId::new("files"),
+                path: "/remote/repo/loaded.rs".into(),
+                is_dir: false,
+            })
+            .unwrap();
+        assert_eq!(backend.state().scratch.panes.len(), 1);
+        assert!(frame_shows(&mut backend, "Close the scratchpad"));
+    });
+}
+
+#[test]
+fn sidebar_roots_follow_the_scratchpad_only_for_local_sessions() {
+    crate::test_support::on_large_stack(|| {
+        let (mut backend, outbound) = remote_tree_showing("loaded.rs");
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path().to_str().unwrap();
+        let mut scratch = Pane::new_local(101, 100, FloatRect::default());
+        scratch.terminal.cwd = Some(here.into());
+        let state = backend.state_mut();
+        state.scratch.panes.push(scratch);
+        crate::layout::tiling::append_tiled_window(&mut state.scratch, 101);
+        state.scratch.focused_pane = Some(101);
+        state.scratch_visible = true;
+        sync_tree_frame(&mut backend);
+
+        assert_eq!(listed_directories(&outbound), Vec::<String>::new());
+        let sidebar = &backend.state().sidebar;
+        assert_eq!(sidebar.tree_cwd.as_deref(), Some("/remote/repo"));
+        assert_eq!(sidebar.command_cwd.as_deref(), Some("/remote/repo"));
+
+        backend.state_mut().current_mut().remote_host = None;
+        sync_tree_frame(&mut backend);
+        let sidebar = &backend.state().sidebar;
+        assert_eq!(sidebar.tree_cwd.as_deref(), Some(here));
+        assert_eq!(sidebar.command_cwd.as_deref(), Some(here));
+    });
+}
+
 /// A remote link that drops and reconnects leaves the tree waiting on requests the dead transport
 /// never answered. Reconnecting must refetch it through the new client instead of leaving the tree
 /// loading until the user moves to another pane.

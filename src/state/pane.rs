@@ -763,16 +763,10 @@ impl Pane {
             .or(self.identity.cwd.as_deref())
     }
 
-    /// The working directory as the *session server* sees it, without the `cwd_host` filter.
-    ///
-    /// Under `--remote` every reported path is server-relative, so the filter that keeps
-    /// [`local_cwd_ref`](Self::local_cwd_ref) honest would discard exactly the path the remote file
-    /// tree needs. Callers must already know the server is remote.
+    /// The server sets `cwd_host` relative to itself. Even under `--remote`, a report
+    /// from a nested SSH session must fall back to the pane's launch directory.
     pub fn server_cwd_ref(&self) -> Option<&str> {
-        self.terminal
-            .cwd
-            .as_deref()
-            .or(self.identity.cwd.as_deref())
+        self.local_cwd_ref()
     }
 
     /// Whether this pane is blocked and still worth acting on. See [`Self::agent_blocked`].

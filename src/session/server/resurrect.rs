@@ -4860,7 +4860,12 @@ mod tests {
 
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            server.drain_pty_events();
+            // Plain sh has no input marker. Let it print its prompt before expiring the fallback.
+            if server.drain_pty_events()
+                && let Some(pending) = server.pending_foreground.first_mut()
+            {
+                pending.waiting_since = Instant::now() - REPLAY_PROMPT_WAIT;
+            }
             server.flush_pending_foreground();
             let text = server
                 .panes

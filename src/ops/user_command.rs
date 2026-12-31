@@ -254,6 +254,18 @@ fn exec_direct(
     )
 }
 
+/// The variables that let an extension's client-side process call this client.
+pub(crate) fn client_endpoint_env(state: &crate::state::State) -> Vec<(String, String)> {
+    let mut env = Vec::new();
+    if let Some(path) = state.control_socket_path.as_deref() {
+        env.push(("ROZI_SOCKET".to_string(), path.display().to_string()));
+    }
+    if let Some(path) = crate::platform::paths::current_binary() {
+        env.push(("ROZI_BIN".to_string(), path.display().to_string()));
+    }
+    env
+}
+
 /// A command the client runs outside any pane. A client inside another rozi's pane has that pane's
 /// `ROZI_TERMINAL`, which does not describe this process.
 fn detached_command(
@@ -328,12 +340,7 @@ fn exec_argv(
             ctx.state.current().session_name.clone().unwrap_or_default(),
         ));
     }
-    if let Some(path) = ctx.state.control_socket_path.as_deref() {
-        environment.push(("ROZI_SOCKET".to_string(), path.display().to_string()));
-    }
-    if let Some(path) = crate::platform::paths::current_binary() {
-        environment.push(("ROZI_BIN".to_string(), path.display().to_string()));
-    }
+    environment.extend(client_endpoint_env(&ctx.state));
     // Per-spawn additions last so a caller-supplied value wins, matching `pane_env`.
     environment.extend(env);
 

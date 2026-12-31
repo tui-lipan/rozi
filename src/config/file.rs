@@ -4144,14 +4144,20 @@ entries = [
             Vec::new(),
         );
         assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
-        let mut state = State::new(loaded.config, Default::default());
         let local = &["Run", "Popup", "Exec", "Local", "Host"][..];
-        for (remote, scratch, expected) in [
-            (false, false, local),
-            (false, true, local),
-            (true, false, &["Run", "Popup", "Host"]),
-            (true, true, &[]),
+        for (remote, scratch, launcher, expected) in [
+            (false, false, None, local),
+            (false, true, None, local),
+            (true, false, None, &["Run", "Popup", "Host"]),
+            (true, true, None, &[]),
+            (false, true, Some("pc"), &[]),
         ] {
+            let mut state = State::new(loaded.config.clone(), Default::default());
+            if let Some(host) = launcher {
+                *state.current_mut() = crate::state::Attachment::new();
+                state.launcher_scope =
+                    Some(crate::session::remote::RemoteTarget::Alias(host.into()));
+            }
             state.current_mut().remote_host = remote.then(|| "pc".into());
             state.scratch_visible = scratch;
             for (tab, directory) in [

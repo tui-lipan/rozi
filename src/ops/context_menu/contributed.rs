@@ -109,6 +109,11 @@ fn applies(state: &State, action: &LinkAction, target: MenuTarget) -> bool {
         return false;
     }
     if target.is_file() {
+        // A remote launcher can replay a deferred PTY command on another host, even
+        // though the current attachment has no remote fields yet.
+        if state.active_launcher_scope().is_some() {
+            return false;
+        }
         // The scratchpad is local even with a remote session on screen. Only a local
         // session can safely use its directory for every kind of file command.
         let remote =

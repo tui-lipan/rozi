@@ -14,7 +14,7 @@ use std::time::Duration;
 use tui_lipan::host::{PaneFrame, PaneFrameHandle, PaneInput};
 use tui_lipan::prelude::*;
 
-use crate::config::InputFrontend;
+use crate::config::{DesktopEffects, InputFrontend};
 use crate::platform::ipc::{IpcConnection, ReadinessSet, ReadinessWatcher};
 use crate::platform::native_pane::{Listener, endpoint, matches_pty};
 use crate::session::protocol::PaneRef;
@@ -128,7 +128,8 @@ impl NativePanes {
 
     pub(crate) fn frame(ctx: &Context<AppRoot>, pane: &Pane) -> Option<PaneFrameHandle> {
         let state = &ctx.state;
-        if !local_controller(state) {
+        // Keep the connection alive in Plain, but route input and accessibility to the terminal.
+        if state.config.desktop_effects == DesktopEffects::Plain || !local_controller(state) {
             return None;
         }
         let id = pane.id;
@@ -691,6 +692,7 @@ mod tests {
                 ClipboardDisabled,
                 TerminalRegistered,
                 NoReceiver,
+                Plain,
                 Direct,
             }
             use Case::*;
@@ -699,10 +701,16 @@ mod tests {
                 (false, ClipboardDisabled),
                 (true, TerminalRegistered),
                 (true, NoReceiver),
+                (true, Plain),
                 (true, Direct),
                 (false, Direct),
             ] {
                 let state = backend.state_mut();
+                state.config.desktop_effects = if case == Plain {
+                    DesktopEffects::Plain
+                } else {
+                    DesktopEffects::Full
+                };
                 state.config.desktop_native_pane_accessibility = accessibility;
                 state.config.desktop_native_pane_drag_and_drop = case != NoConsent;
                 state.config.clipboard.drag_and_drop = case != ClipboardDisabled;
@@ -731,7 +739,7 @@ mod tests {
                     app.semantics()
                         .nodes()
                         .any(|n| n.name.as_deref() == Some("Native search")),
-                    accessibility
+                    accessibility && case != Plain
                 );
                 let mut send = |event| {
                     app.dispatch(HostEvent::DragAndDrop(TaggedEvent {

@@ -2134,6 +2134,7 @@ mod tests {
                     "Font size",
                     "Font ligatures",
                     "Background opacity",
+                    "Rounded workbar",
                     "Second instance",
                 ] {
                     assert!(
@@ -2145,6 +2146,12 @@ mod tests {
                     assert_eq!(rendered.contains(label), macos, "{frontend:?}: {rendered}");
                 }
             }
+            backend
+                .dispatch(Msg::SettingsActivate(SettingsAction::ToggleRoundedWorkbar))
+                .unwrap();
+            assert!(!backend.state().config.desktop_rounded_workbar);
+            assert!(!crate::config::load_config().config.desktop_rounded_workbar);
+
             backend
                 .dispatch(Msg::SettingsActivate(SettingsAction::DesktopSize))
                 .unwrap();
@@ -2290,11 +2297,12 @@ mod tests {
                 SettingsAction::DesktopFloatingActiveOpacity,
                 SettingsAction::DesktopFloatingInactiveOpacity,
                 SettingsAction::DesktopPaneEffects,
+                SettingsAction::ToggleRoundedWorkbar,
             ] {
                 assert_eq!(
                     action.disabled_reason(&backend.state().config),
                     Some("Needs full effects"),
-                    "plain effects draw no translucency, so its settings do nothing"
+                    "{action:?}"
                 );
             }
 

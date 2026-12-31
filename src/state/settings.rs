@@ -239,6 +239,7 @@ settings_actions! {
     DesktopSecondInstance,
     DesktopEffects,
     DesktopPaneEffects,
+    ToggleRoundedWorkbar,
     DesktopFloatingActiveOpacity,
     DesktopFloatingInactiveOpacity,
 }
@@ -378,6 +379,7 @@ impl SettingsAction {
             Self::DesktopFloatingActiveOpacity
             | Self::DesktopFloatingInactiveOpacity
             | Self::DesktopPaneEffects
+            | Self::ToggleRoundedWorkbar
             | Self::ToggleDetachedTitlebar
                 if config.desktop_effects == crate::config::DesktopEffects::Plain =>
             {
@@ -444,6 +446,7 @@ impl SettingsAction {
             }
             Self::ToggleWorkbarGap
             | Self::ToggleWorkbarBackground
+            | Self::ToggleRoundedWorkbar
             | Self::CycleWorkbarStyle
             | Self::CycleWorkbarBadgeStyle
             | Self::CycleWorkbarTabStyle
@@ -459,6 +462,15 @@ impl SettingsAction {
                 if !pane.show_workbar =>
             {
                 Some("Needs workbar")
+            }
+            Self::ToggleRoundedWorkbar if !pane.workbar_background => Some("Needs bar fill"),
+            Self::ToggleRoundedWorkbar
+                if config
+                    .effective_cap_style(pane.workbar_style)
+                    .chars()
+                    .is_some() =>
+            {
+                Some("Needs padded bar")
             }
             // With the tab effect off, no workspace tab is marked or painted at all.
             Self::CycleWorkbarAlertPaint
@@ -1235,6 +1247,31 @@ mod tests {
                 "{action:?}"
             );
         }
+    }
+
+    #[test]
+    fn rounded_workbar_needs_a_filled_padded_bar_but_no_pane_effects() {
+        use crate::config::{DesktopPaneEffects, InputFrontend};
+        let action = SettingsAction::ToggleRoundedWorkbar;
+        let mut config = Config::default();
+        assert!(!action.spec().visible_in(InputFrontend::Terminal));
+        config.input.frontend = InputFrontend::Desktop;
+        config.desktop_pane_effects = DesktopPaneEffects::Off;
+        assert_eq!(action.disabled_reason(&config), None);
+        config.pane.show_workbar = false;
+        assert_eq!(action.disabled_reason(&config), Some("Needs workbar"));
+        config.pane.show_workbar = true;
+        config.pane.workbar_background = false;
+        assert_eq!(action.disabled_reason(&config), Some("Needs bar fill"));
+        config.pane.workbar_background = true;
+        config.pane.workbar_style = tui_lipan::CapStyle::Round;
+        assert_eq!(action.disabled_reason(&config), Some("Needs padded bar"));
+        config.nerd_icons = false;
+        assert_eq!(
+            action.disabled_reason(&config),
+            None,
+            "Round falls back to padded"
+        );
     }
 
     #[test]

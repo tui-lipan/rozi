@@ -1128,10 +1128,10 @@ fn desktop_remembers_the_detached_bar_across_layout_changes() {
         let row = |backend: &mut TestBackend<AppRoot>| {
             setting_row(&rendered_rows(backend), "Detached bar").to_owned()
         };
-        assert!(row(&mut backend).contains("Disabled"));
-        key(&mut backend, KeyCode::Enter);
         assert!(row(&mut backend).contains("Enabled"));
-        assert!(rozi::config::load_config().config.pane.detached_titlebar);
+        key(&mut backend, KeyCode::Enter);
+        assert!(row(&mut backend).contains("Disabled"));
+        assert!(!rozi::config::load_config().config.pane.detached_titlebar);
 
         backend.state_mut().config.desktop_effects = rozi::config::DesktopEffects::Plain;
         assert!(row(&mut backend).contains("Needs full effects"));
@@ -1157,7 +1157,7 @@ fn desktop_remembers_the_detached_bar_across_layout_changes() {
         backend.state_mut().config.pane.show_titles = false;
         assert!(row(&mut backend).contains("Needs titlebar"));
         backend.state_mut().config.pane.show_titles = true;
-        assert!(row(&mut backend).contains("Enabled"));
+        assert!(row(&mut backend).contains("Disabled"));
     });
 }
 

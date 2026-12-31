@@ -65,10 +65,11 @@ fn install_theme(ctx: &mut Context<AppRoot>, theme: Theme, retain: bool) {
     let host_bg = ctx.host_terminal_colors().map(|colors| colors.bg);
     let follow_terminal = ctx.state.config.pane.background_follows_terminal
         && ctx.state.config.input.frontend == crate::config::InputFrontend::Terminal;
-    let theme = apply_backdrop_policy(theme, host_bg, follow_terminal);
+    let mut theme = apply_backdrop_policy(theme, host_bg, follow_terminal);
     ctx.state.theme = if ctx.state.config.desktop_effects == crate::config::DesktopEffects::Full {
         apply_default_overlay_chrome(theme)
     } else {
+        theme.overlay_chrome = Default::default();
         theme
     };
     apply_terminal_palette_to_state(&mut ctx.state);
@@ -548,19 +549,40 @@ pub(crate) fn pane_frame_foreground(
         return pane_focus_color(theme);
     }
 
+    let border = theme
+        .border
+        .resolved_fg()
+        .filter(|color| !color.is_sentinel())
+        .or_else(|| {
+            theme
+                .muted
+                .resolved_fg()
+                .filter(|color| !color.is_sentinel())
+        })
+        .unwrap_or(theme.surface.menu);
+    let background = theme.surface.backdrop;
+    // Soften inactive chrome toward the canvas and limit its contrast relative to focus.
+    // Thin strokes need a slightly larger minimum step on a light background.
+    if chrome_color_animates(border) && chrome_color_animates(background) {
+        let canvas = background.luminance();
+        let delta = (border.luminance() - canvas).abs();
+        let floor = if background.is_dark() { 0.085 } else { 0.095 };
+        let limit = ((pane_focus_color(theme).luminance() - canvas).abs() * 0.38).clamp(0.10, 0.17);
+        return if delta < floor {
+            let ink = fallback_text_color(background);
+            let target = canvas + if background.is_dark() { floor } else { -floor };
+            border.blend_toward(
+                ink,
+                (target - border.luminance()) / (ink.luminance() - border.luminance()),
+            )
+        } else {
+            background.blend_toward(border, (0.85 * delta).clamp(floor, limit) / delta)
+        };
+    }
+
     readable_chrome_color(
-        theme
-            .border
-            .resolved_fg()
-            .filter(|color| !color.is_sentinel())
-            .or_else(|| {
-                theme
-                    .muted
-                    .resolved_fg()
-                    .filter(|color| !color.is_sentinel())
-            })
-            .unwrap_or(theme.surface.menu),
-        pane_frame_background(theme, false, false),
+        border,
+        background,
         theme
             .primary
             .resolved_fg()
@@ -761,12 +783,45 @@ pub(crate) fn tab_alert_colors(
     }
 }
 
+/// Label and fill endpoints for a Bar or Integrated title. One label color lasts the whole
+/// pulse. A bright alert on a midtone theme may need a softer peak to keep both ends readable.
+pub(crate) fn pane_title_colors(
+    theme: &Theme,
+    highlighted: bool,
+    alert: Option<BadgeColor>,
+) -> (Color, Color, Color) {
+    let border = pane_frame_foreground(theme, highlighted, true);
+    let base = if highlighted || chrome_color_animates(border) {
+        border
+    } else {
+        theme.surface.element
+    };
+    if !highlighted
+        && chrome_color_animates(base)
+        && let Some(ink) = alert.map(|color| pane_frame_alert_foreground(theme, color))
+        && chrome_color_animates(ink)
+    {
+        let trough = base.blend_toward(ink, 0.15);
+        for amount in [0.30, 0.25, 0.20, 0.15] {
+            let peak = base.blend_toward(ink, amount);
+            let fg = pane_title_foreground(theme, false, peak);
+            if readable_text_color(Some(fg), trough) == fg {
+                return (fg, peak, trough);
+            }
+        }
+    }
+    (pane_title_foreground(theme, highlighted, base), base, base)
+}
+
 pub(crate) fn pane_title_foreground(theme: &Theme, focused: bool, background: Color) -> Color {
     let fallback = theme
         .primary
         .resolved_fg()
         .filter(|color| !color.is_sentinel())
         .unwrap_or_else(|| fallback_text_color(background));
+    if !focused && chrome_color_animates(background) && chrome_color_animates(fallback) {
+        return readable_text_color(Some(fallback), background);
+    }
     let preferred = if focused {
         theme.surface.backdrop
     } else {
@@ -1128,6 +1183,55 @@ mod tests {
             pane_title_foreground(&theme, false, theme.surface.element),
             Color::Black
         );
+    }
+
+    #[test]
+    fn inactive_title_uses_the_quiet_frame_and_stays_readable_through_alerts() {
+        use tui_lipan::utils::color_contrast::{MIN_READABLE_CONTRAST, contrast_ratio};
+
+        for (preset, expected) in [
+            (ThemePreset::ROZI, 0x2d314d),
+            (ThemePreset::ROZI_LIGHT, 0xd9d6e7),
+        ] {
+            assert_eq!(
+                pane_frame_foreground(&preset.theme(), false, true),
+                Color::hex_u24(expected)
+            );
+        }
+        let ansi = ThemePreset::ANSI.theme();
+        let (_, peak, trough) = pane_title_colors(&ansi, false, Some(BadgeColor::Warning));
+        assert_eq!((peak, trough), (ansi.surface.element, ansi.surface.element));
+        for preset in ThemePreset::all() {
+            let theme = preset.theme();
+            let base = pane_frame_foreground(&theme, false, false);
+            if !chrome_color_animates(base) {
+                continue;
+            }
+            let delta = (theme.surface.backdrop.luminance() - base.luminance()).abs();
+            let minimum = if theme.surface.backdrop.is_dark() {
+                0.083
+            } else {
+                0.093
+            };
+            assert!((minimum..=0.172).contains(&delta), "{preset:?}: {delta}");
+            assert_eq!(pane_title_colors(&theme, false, None).1, base);
+            for alert in [
+                None,
+                Some(BadgeColor::Error),
+                Some(BadgeColor::Warning),
+                Some(BadgeColor::Success),
+                Some(BadgeColor::Info),
+                Some(BadgeColor::Accent),
+            ] {
+                let (fg, peak, trough) = pane_title_colors(&theme, false, alert);
+                for bg in [peak, trough] {
+                    assert!(
+                        contrast_ratio(fg, bg) >= MIN_READABLE_CONTRAST,
+                        "{preset:?} {alert:?}: {fg:?} on {bg:?}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]

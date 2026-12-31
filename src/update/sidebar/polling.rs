@@ -214,6 +214,7 @@ pub(crate) fn poll_command(ctx: &mut Context<AppRoot>, epoch: u64, tab_id: Sideb
             crate::config::SESSION_NAME_ENV.to_string(),
             ctx.state.current().session_name.clone().unwrap_or_default(),
         ));
+        env.extend(crate::ops::user_command::client_endpoint_env(&ctx.state));
     }
     let cwd = client_poll_cwd(&ctx.state);
     Update::command_only(ctx.link().command(move |link: CommandLink<crate::Msg>| {

@@ -81,14 +81,15 @@ jobs:
       fail-fast: false
       matrix:
         os: ${{ fromJSON(needs.scope.outputs.os) }}
-    env:
-      RUST_TEST_THREADS: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - uses: dtolnay/rust-toolchain@f50ab1ce44b2f120b2531407517fcbfb1d610fa5
         with:
           toolchain: "1.96"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+      - name: Limit concurrent PTY use on macOS
+        if: runner.os == 'macOS'
+        run: echo "RUST_TEST_THREADS=1" >> "$GITHUB_ENV"
       - name: Native replay, real shell reattachment and server restoration
         run: cargo test --locked --no-fail-fast --features native-engine --lib --test session_suite --test session_resurrect_e2e --test session_resurrect_e2e_windows
 
@@ -154,8 +155,11 @@ jobs:
       # failures once sat behind a single failing target, revealed one per push as each fix exposed
       # the next: five rounds of CI to learn what one run could have said. Individual tests inside a
       # binary are already all reported; this extends that to the targets.
-      - name: Test (including native process integration)
-        if: ${{ !cancelled() && runner.os != 'macOS' }}
+      - name: Test on Linux (including native process integration)
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: python3 tools/test --locked
+      - name: Test on Windows (including native process integration)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: cargo test --locked --no-fail-fast
       # Parallel PTY-heavy tests on macOS intermittently fail in openpty with ENXIO.
       - name: Test on macOS (including native process integration)

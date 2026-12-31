@@ -1280,6 +1280,64 @@ mod tests {
         });
     }
 
+    #[cfg(feature = "native-pane")]
+    #[test]
+    fn floating_bar_caps_keep_their_tips_above_a_rounded_frame() {
+        use crate::pane::chrome::PaneBorderMode;
+        use tui_lipan::host::NativePrimitive;
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let custom = CapStyle::Custom {
+                left: '◥',
+                right: '◤',
+            };
+            for (cap, detached, border, rounded_clip) in [
+                (CapStyle::Slant, true, true, false),
+                (custom, false, true, false),
+                (custom, true, false, false),
+                (CapStyle::Round, true, true, true),
+                (CapStyle::Padded, true, true, true),
+            ] {
+                let mut root = with_test_workspaces(AppRoot::default());
+                let (client, _rx) = crate::session::client::SessionClient::test_channel();
+                root.test_session_client = Some(client);
+                root.config.input.frontend = config::InputFrontend::Desktop;
+                root.config.animations.enabled = false;
+                let pane = &mut root.config.pane;
+                pane.float_border_style = crate::state::PaneBorderStyle::Rounded;
+                pane.detached_titlebar = detached;
+                pane.title_style = cap;
+                if !border {
+                    pane.border_mode = PaneBorderMode::None;
+                    pane.keep_special_borders = false;
+                }
+                root.startup_profile.as_mut().unwrap().profile.workspaces[0].panes[1].floating =
+                    true;
+                let mut profile = HostProfile::new(
+                    120,
+                    35,
+                    PixelSize {
+                        width: 10,
+                        height: 20,
+                    },
+                );
+                profile.max_surfaces = 16;
+                profile.native_rendering = true;
+                let mut app = HostedApp::new(tui_lipan::App::new(), root, (), profile, ()).unwrap();
+                let frame = app.frame().unwrap().unwrap();
+                let float = frame.surfaces.iter().find(|s| s.shadow.is_some()).unwrap();
+                assert_eq!(float.corner_radius > 0., rounded_clip, "{cap:?}");
+                assert_eq!(
+                    float.primitives.iter().any(|op| matches!(op,
+                        NativePrimitive::Box { stroke: Some(_), radius, .. } if *radius > 0.
+                    )),
+                    border,
+                    "{cap:?}"
+                );
+            }
+        });
+    }
+
     #[test]
     fn desktop_pane_effects_keep_tiles_flat_and_choose_frames_per_pane() {
         use crate::config::{DesktopEffects, DesktopPaneEffects::*, InputFrontend};

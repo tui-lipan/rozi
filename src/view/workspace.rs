@@ -1,6 +1,6 @@
-use tui_lipan::FloatRect;
 use tui_lipan::prelude::*;
 use tui_lipan::style::BorderGlyphs;
+use tui_lipan::{CapStyle, FloatRect};
 
 use crate::AppRoot;
 use crate::layout::geometry::{
@@ -801,17 +801,15 @@ pub(crate) fn render_workspace_panes(
         // Capped titles paint their seam cap in the neighbor's title color so a shared cell reads
         // as a split junction; only same-row neighbors (their titlebar on this pane's top row)
         // qualify, so a taller pane above the seam leaves the cap on the plain backdrop.
+        let bar_style = if pane_config.show_titles && pane_config.titlebar.takes_outer_row() {
+            super::pane::title_cap_style(ctx)
+        } else {
+            CapStyle::Padded
+        };
         let (seam_left_bg, seam_right_bg) = if merge_layering
             && !pane.floating
             && !pane.fullscreen
-            && pane_config.show_titles
-            && pane_config.titlebar == crate::pane::chrome::PaneTitlebarMode::Bar
-            && ctx
-                .state
-                .config
-                .effective_cap_style(ctx.state.config.pane.title_style)
-                .chars()
-                .is_some()
+            && bar_style.chars().is_some()
         {
             seam_neighbor_title_bgs(ctx, &placements, pane.id, base_rect, focused_pane)
         } else {
@@ -1081,12 +1079,15 @@ pub(crate) fn render_workspace_panes(
             focused_pane,
             kind,
         );
-        // The surface clips the whole pane, including the frame. Let square strokes reach
-        // the corners without losing the floating or drag shadow. Spatial previews
-        // draw their own thumbnail instead of the configured pane frame.
+        // The surface clips the title too. Keep the whole corner cell for glyph caps
+        // that can reach the top edge. The frame below draws its own rounded corners.
+        let square_clip = (chrome.show_border && chrome.border_style != BorderStyle::Rounded)
+            || matches!(
+                bar_style,
+                CapStyle::Slant | CapStyle::Half | CapStyle::Custom { .. }
+            );
         if !preview
-            && chrome.show_border
-            && chrome.border_style != BorderStyle::Rounded
+            && square_clip
             && let Some(surface) = &mut surface_style.chrome
         {
             surface.corner_radius = 0.0;

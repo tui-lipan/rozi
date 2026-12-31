@@ -103,6 +103,16 @@ pub(crate) fn tree_activate(
             _ => None,
         });
     action.map_or_else(Update::none, |action| {
+        if ctx.state.scratch_visible
+            && ctx.state.current().remote_host.is_some()
+            && matches!(action, crate::config::UserCommandAction::Run { .. })
+        {
+            return crate::pane::pty_events::notify_info(
+                ctx,
+                "Close the scratchpad to run this command on the remote host",
+            )
+            .update();
+        }
         // `send` gets the path substituted as literal keystrokes. `run`/`popup` never do — a path
         // comes from the filesystem and must not compose a command line — so they receive it as
         // `$ROZI_FILE` instead, which a shell expands as one word inside quotes.

@@ -2793,6 +2793,36 @@ fn remote_untracked_directory_is_a_directory_in_the_git_tree() {
 }
 
 #[test]
+fn remote_tree_run_refuses_to_open_a_local_scratch_pane() {
+    crate::test_support::on_large_stack(|| {
+        let (mut backend, _outbound) = remote_tree_showing("loaded.rs");
+        let state = backend.state_mut();
+        let SidebarTab::Tree { config, .. } = &mut state.config.sidebar.tabs[0] else {
+            unreachable!()
+        };
+        config.on_click = Some(UserCommandAction::run("editor"));
+        state.current_mut().session_attached = true;
+        state
+            .scratch
+            .panes
+            .push(Pane::new_local(101, 100, FloatRect::default()));
+        crate::layout::tiling::append_tiled_window(&mut state.scratch, 101);
+        state.scratch.focused_pane = Some(101);
+        state.scratch_visible = true;
+        backend
+            .dispatch(crate::Msg::SidebarTreeActivate {
+                config_epoch: backend.state().sidebar.config_epoch,
+                tab_id: SidebarTabId::new("files"),
+                path: "/remote/repo/loaded.rs".into(),
+                is_dir: false,
+            })
+            .unwrap();
+        assert_eq!(backend.state().scratch.panes.len(), 1);
+        assert!(frame_shows(&mut backend, "Close the scratchpad"));
+    });
+}
+
+#[test]
 fn sidebar_roots_follow_the_scratchpad_only_for_local_sessions() {
     crate::test_support::on_large_stack(|| {
         let (mut backend, outbound) = remote_tree_showing("loaded.rs");

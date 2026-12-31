@@ -465,11 +465,18 @@ pub(crate) fn query_changed(ctx: &mut Context<AppRoot>, query: String) -> Update
     };
     let searching = pick.report_query && pick.page().query != query;
     if searching {
+        let width = pick.width;
         let page = pick.page_mut();
         page.query_seq += 1;
-        // New text is a new search: start from its best match, not from wherever the last
-        // search's highlight happens to be in this one.
-        page.selected = 0;
+        // The palette reports changes of identity only. Refining a filter may leave the
+        // same first match highlighted, even when it is not the first row in the snapshot.
+        if page.selected != 0 {
+            page.selected = page
+                .rows
+                .iter()
+                .position(|row| matches_query(row, &query, width))
+                .unwrap_or(0);
+        }
         let payload = serde_json::json!({ "query": query, "query_seq": page.query_seq });
         pick.reply.event(&with_tab(pick, payload));
     }
@@ -733,25 +740,28 @@ fn report_action(ctx: &mut Context<AppRoot>, index: usize, input: Option<String>
 fn visible_selected_row(pick: &crate::state::PickState) -> Option<&crate::control::pick::PickRow> {
     let page = pick.page();
     let row = page.rows.get(page.selected)?;
-    if page.query.trim().is_empty() {
-        return Some(row);
+    matches_query(row, &page.query, pick.width).then_some(row)
+}
+
+fn matches_query(row: &PickRow, query: &str, width: u16) -> bool {
+    if query.trim().is_empty() {
+        return true;
     }
     let description = row
         .disabled
         .as_deref()
         .or(row.description.as_deref())
         .unwrap_or("");
-    let description = crate::view::fit_description(&row.label, description, pick.width);
+    let description = crate::view::fit_description(&row.label, description, width);
     let items = [SearchItem::new(row.label.as_str(), ())
         .description(ItemDescription::new().right(description))];
-    (!tui_lipan::rank_search_palette_indices_with_mode(
+    !tui_lipan::rank_search_palette_indices_with_mode(
         &items,
-        &page.query,
+        query,
         SearchMatchMode::Hybrid,
         |_, _, score| score as f64,
     )
-    .is_empty())
-    .then_some(row)
+    .is_empty()
 }
 
 #[cfg(test)]
@@ -2164,6 +2174,48 @@ mod tests {
             ui.dispatch(crate::Msg::PickActionKey(0)).unwrap();
             assert!(!rx.try_recv().unwrap().contains("copied"));
             assert_eq!(&*text.borrow(), "b\néa");
+        });
+    }
+
+    #[test]
+    fn refining_the_search_keeps_the_same_visible_row_for_previews_and_actions() {
+        with_backend(|ui| {
+            let rx = open_reporting(
+                ui,
+                vec![],
+                None,
+                vec![action("custom", "ctrl-t", None, false)],
+                true,
+            );
+            ui.set_viewport(tui_lipan::Rect {
+                x: 0,
+                y: 0,
+                w: 130,
+                h: 30,
+            });
+            let pick = ui.state_mut().pick.as_mut().unwrap();
+            pick.multi = true;
+            pick.preview = Some(Default::default());
+            report(ui, None, &["alpha", "beta"]);
+            for ch in ['b', 'e'] {
+                press(ui, tui_lipan::KeyCode::Char(ch));
+                ui.advance(std::time::Duration::from_millis(200));
+                ui.pump().unwrap();
+            }
+            ui.send_key(tui_lipan::KeyEvent::new(
+                tui_lipan::KeyCode::Char('t'),
+                tui_lipan::KeyMods::CTRL,
+            ))
+            .unwrap();
+            assert_eq!(
+                drain(&rx),
+                [
+                    r#"{"query":"b","query_seq":1}"#,
+                    r#"{"highlighted":"beta"}"#,
+                    r#"{"query":"be","query_seq":2}"#,
+                    r#"{"action":"custom","selected":"beta"}"#,
+                ]
+            );
         });
     }
 

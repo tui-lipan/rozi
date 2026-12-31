@@ -1350,20 +1350,25 @@ mod tests {
 
     #[test]
     fn desktop_pane_effects_keep_tiles_flat_and_choose_frames_per_pane() {
-        use crate::config::{DesktopEffects, DesktopPaneEffects::*, InputFrontend};
+        use crate::config::{
+            DesktopEffects::{Full, Plain},
+            DesktopPaneEffects::*,
+            InputFrontend,
+        };
         use crate::pane::chrome::PaneTitlebarMode::{Bar, Integrated};
         use crate::state::PaneBorderStyle::{HeavyTripleDashed, Rounded};
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();
-            for (effects, mode, title, border, native_float) in [
-                (DesktopEffects::Full, All, Bar, Rounded, true),
-                (DesktopEffects::Full, Floating, Bar, Rounded, true),
-                (DesktopEffects::Full, Off, Bar, Rounded, false),
-                (DesktopEffects::Plain, All, Bar, Rounded, false),
-                (DesktopEffects::Full, All, Integrated, Rounded, true),
-                (DesktopEffects::Full, All, Bar, HeavyTripleDashed, true),
-                (DesktopEffects::Full, Off, Bar, HeavyTripleDashed, false),
-                (DesktopEffects::Plain, All, Bar, HeavyTripleDashed, false),
+            for (effects, mode, title, border, native_float, round_bar) in [
+                (Full, All, Bar, Rounded, true, true),
+                (Full, All, Bar, Rounded, true, false),
+                (Full, Floating, Bar, Rounded, true, true),
+                (Full, Off, Bar, Rounded, false, true),
+                (Plain, All, Bar, Rounded, false, true),
+                (Full, All, Integrated, Rounded, true, true),
+                (Full, All, Bar, HeavyTripleDashed, true, true),
+                (Full, Off, Bar, HeavyTripleDashed, false, true),
+                (Plain, All, Bar, HeavyTripleDashed, false, true),
             ] {
                 let mut root = with_test_workspaces(AppRoot::default());
                 let (client, _rx) = crate::session::client::SessionClient::test_channel();
@@ -1372,6 +1377,7 @@ mod tests {
                 root.config.animations.enabled = false;
                 root.config.desktop_effects = effects;
                 root.config.desktop_pane_effects = mode;
+                root.config.desktop_rounded_workbar = round_bar;
                 root.config.pane.titlebar = title;
                 root.config.pane.border_style = border;
                 if title == Integrated {
@@ -1420,14 +1426,14 @@ mod tests {
                         assert_eq!(cells.cell(1, 0).unwrap().symbol(), "▐");
                         assert_eq!(cells.cell(cells.width() - 2, 0).unwrap().symbol(), "▌");
                     }
-                    // The workbar follows desktop effects even when pane effects are off.
+                    // Workbar rounding and pane effects are independent within Full.
                     let rounded_workbar = frame.surfaces[0].primitives.iter().any(|op| {
                         matches!(op,
                             NativePrimitive::Box { rect, radius, stroke: None, .. }
                                 if rect.y == 0. && rect.height == 20. && *radius > 0.
                         )
                     });
-                    assert_eq!(rounded_workbar, effects == DesktopEffects::Full);
+                    assert_eq!(rounded_workbar, round_bar && effects == Full);
                     // In a 10 px cell, the tile's stroke runs through x=5 and the float
                     // keeps its outline at the edge of its own surface.
                     let outline = |surface: &tui_lipan::host::Surface<'_>| {
@@ -1440,7 +1446,7 @@ mod tests {
                             _ => None,
                         })
                     };
-                    let native_tile = effects == DesktopEffects::Full && mode == All;
+                    let native_tile = effects == Full && mode == All;
                     assert_eq!(
                         outline(&frame.surfaces[0]),
                         native_tile.then_some(5.0),

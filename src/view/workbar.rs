@@ -649,8 +649,10 @@ fn workbar_with_caps(
     let caps = config
         .effective_cap_style(config.pane.workbar_style)
         .chars();
-    let rounded =
-        caps.is_none() && config.pane.workbar_background && animation::desktop_effects(ctx);
+    let rounded = config.desktop_rounded_workbar
+        && caps.is_none()
+        && config.pane.workbar_background
+        && animation::desktop_effects(ctx);
     let row =
         Element::from(bar.rounded(rounded)).semantic_live(tui_lipan::automation::SemanticLive::Off);
     let Some((left, right)) = caps else {

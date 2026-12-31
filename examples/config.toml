@@ -104,6 +104,8 @@
 #effects = "full"
 # Desktop borders and titlebars for "all" panes, "floating" panes only, or "off".
 #pane_effects = "all"
+# Round the outer corners of a padded workbar with its background on and full effects.
+#rounded_workbar = true
 # Floating pane opacity with pane effects enabled. Dragging uses the inactive value.
 #floating_active_opacity = 1.0
 #floating_inactive_opacity = 0.9

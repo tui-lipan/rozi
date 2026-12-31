@@ -277,7 +277,7 @@ See [Layouts and panes](layouts-and-panes.md).
 | `title_style` | string | `"padded"` | `"padded"`, `"half"`, `"round"`, `"arrow"`, `"slant"`, or `"trapezoid"`. |
 | `workbar_badge_style` | string | `"padded"` | `"padded"`, `"round"`, `"arrow"`, `"slant"`, or `"trapezoid"`. Also sets the tab style when `workbar_tab_style` is absent. |
 | `workbar_tab_style` | string | `workbar_badge_style` | `"padded"`, `"round"`, `"arrow"`, `"slant"`, or `"trapezoid"`. |
-| `workbar_style` | string | `"padded"` | `"padded"`, `"half"`, `"round"`, `"arrow"`, `"slant"`, or `"trapezoid"`. With Full desktop effects and `workbar_background = true`, `"padded"` rounds the outer corners of the workbar. |
+| `workbar_style` | string | `"padded"` | `"padded"`, `"half"`, `"round"`, `"arrow"`, `"slant"`, or `"trapezoid"`. For rounded corners on desktop, see [`rounded_workbar`](#desktop). |
 | `workbar_powerline` | bool | `true` | Joins adjacent badges in the workbar's `center` and `right` sections. |
 | `toast_opacity` | float | `0.8` | Finite value in `0.0..=1.0`. Invalid values are ignored. |
 | `unfocused_dim` | float | `0.0` | How far an unfocused pane's content fades toward the canvas, `0.0..=1.0`; `0.0` is off. [Described in Dim unfocused panes.](layouts-and-panes.md#dim-unfocused-panes) |
@@ -329,7 +329,7 @@ family list. Reopen the font picker to see fonts installed while rozi is running
 The page saves to the same `config.toml` as the other Settings pages. Edit the file for
 the window icon, cell opacity, window padding, bold-as-bright, initial window size, an ordered
 font fallback list, OpenType features, font variations, hinting, Nerd Font cell span, and row
-height adjustment. Font, background opacity, window padding, effects, pane effects,
+height adjustment. Font, background opacity, window padding, effects, pane effects, workbar rounding,
 floating opacity and native pane permissions apply immediately.
 Relaunch for the other desktop settings.
 
@@ -338,6 +338,7 @@ Relaunch for the other desktop settings.
 | `second_instance` | `"focus"`, `"new-window"` | `"focus"` | What `rozi-desktop` does when launched without a session target while its primary window is open. |
 | `effects` | `"full"`, `"plain"` | `"full"` | Both modes keep rozi's text on the terminal grid. `"full"` adds desktop controls, shadows on dialogs and floating panes, fading on unfocused floats and smooth movement between cells. Square borders stay square while dragging. `"plain"` uses terminal rendering throughout, including dialogs and [native apps](layouts-and-panes.md#native-applications-in-rozi-desktop). |
 | `pane_effects` | `"off"`, `"floating"`, `"all"` | `"all"` | In **Settings → Desktop → Pane effects**, choose which panes use desktop borders and titlebars. **Floating only** includes popups and Spatial tiles. **Off** uses terminal borders and titlebars everywhere. Dialogs keep their effects. Requires `effects = "full"`. |
+| `rounded_workbar` | bool | `true` | **Settings → Desktop → Rounded workbar** rounds the workbar's outer corners when `effects = "full"`, `workbar_style = "padded"` and `workbar_background = true`. Turn it off for square corners. |
 | `floating_active_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the focused floating pane or Spatial tile with pane effects enabled. |
 | `floating_inactive_opacity` | float (`0.0..=1.0`) | `0.9` | Opacity of unfocused floating panes, unfocused Spatial tiles and dragged panes with pane effects enabled. `1.0` keeps them opaque. |
 | `macos_option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"left"` | Which Option keys act as `Alt` in rozi's macOS windows. The others type the characters of your keyboard layout. Relaunch the desktop client to apply it. |

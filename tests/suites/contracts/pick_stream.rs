@@ -85,6 +85,7 @@ fn a_tabbed_picker_reports_actions_tab_switches_and_the_selection_in_order() {
             "{}",
             serde_json::json!({
                 "title": "Git",
+                "multi": true,
                 "tabs": [{ "id": "branches", "label": "Branches" }, { "id": "tags" }],
                 "actions": [{ "id": "refresh", "key": "ctrl-r", "label": "refresh" }],
                 "rows": [{ "id": "main", "label": "main" }],
@@ -109,6 +110,14 @@ fn a_tabbed_picker_reports_actions_tab_switches_and_the_selection_in_order() {
         assert_eq!(pick.pages[0].rows[0].id.as_deref(), Some("main"));
         assert_eq!(pick.pages[1].label, "tags", "the label defaults to the id");
 
+        backend.render();
+        backend
+            .send_key(tui_lipan::KeyEvent::new(
+                tui_lipan::KeyCode::Char('t'),
+                tui_lipan::KeyMods::CTRL,
+            ))
+            .unwrap();
+        backend.pump().unwrap();
         backend.dispatch(Msg::PickActionKey(0)).unwrap();
         backend.dispatch(Msg::PickTabSelected(1)).unwrap();
         backend.dispatch(Msg::PickActivate(0)).unwrap();
@@ -138,7 +147,7 @@ fn a_tabbed_picker_reports_actions_tab_switches_and_the_selection_in_order() {
         assert_eq!(
             lines,
             vec![
-                serde_json::json!({ "action": "refresh", "selected": "main", "tab": "branches" }),
+                serde_json::json!({ "action": "refresh", "selected": "main", "marked": ["main"], "tab": "branches" }),
                 serde_json::json!({ "tab": "tags" }),
                 serde_json::json!({ "selected": "v1", "tab": "tags" }),
             ]

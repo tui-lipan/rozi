@@ -797,6 +797,7 @@ pub(crate) fn serve_connection(
         tabs,
         tab,
         report_query,
+        multi,
     } = &request.command
     {
         let id = next_pick_id();
@@ -810,6 +811,7 @@ pub(crate) fn serve_connection(
             tabs: tabs.clone(),
             tab: tab.clone(),
             report_query: *report_query,
+            multi: *multi,
             extension: request.extension.clone(),
             worker,
             sender,

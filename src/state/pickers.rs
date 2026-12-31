@@ -1686,6 +1686,7 @@ pub struct PickState {
     pub standalone: bool,
     /// The caller asked for the filter text, to send rows that match it.
     pub report_query: bool,
+    pub multi: bool,
     pub reply: PickReply,
 }
 
@@ -1784,6 +1785,7 @@ pub struct PickPage {
     pub tab: Option<String>,
     pub label: String,
     pub rows: Vec<PickRow>,
+    pub marked: Vec<String>,
     pub selected: usize,
     /// The live filter text, mirrored out of the palette so a rebuild can restore it.
     pub query: String,

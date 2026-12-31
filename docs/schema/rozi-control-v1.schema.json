@@ -4213,6 +4213,9 @@
                 "null"
               ]
             },
+            "multi": {
+              "type": "boolean"
+            },
             "placeholder": {
               "default": null,
               "type": [
@@ -6762,6 +6765,9 @@
                 "string",
                 "null"
               ]
+            },
+            "multi": {
+              "type": "boolean"
             },
             "placeholder": {
               "default": null,

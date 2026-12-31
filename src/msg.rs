@@ -909,6 +909,7 @@ pub enum Msg {
         tabs: Vec<crate::control::pick::PickTab>,
         tab: Option<String>,
         report_query: bool,
+        multi: bool,
         extension: Option<crate::control::ExtensionProvenance>,
         worker: Option<crate::control::WorkerId>,
         sender: crate::state::PickReply,
@@ -950,6 +951,8 @@ pub enum Msg {
     },
     ClosePick,
     PickSelect(usize),
+    PickMark(Option<usize>),
+    PickSubmitMarks,
     PickActivate(usize),
     ServicesTick {
         epoch: u64,

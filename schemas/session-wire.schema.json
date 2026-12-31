@@ -5796,6 +5796,9 @@
                 "null"
               ]
             },
+            "multi": {
+              "type": "boolean"
+            },
             "placeholder": {
               "default": null,
               "type": [

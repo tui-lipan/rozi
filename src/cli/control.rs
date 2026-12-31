@@ -535,10 +535,12 @@ pub(crate) fn run_pick_cli(command: PickCli) -> Result<()> {
     // snapshot the producer wrote straight after it along with it.
     let mut stdin = BufReader::new(std::io::stdin().lock());
     let mut opening_rows = None;
+    let mut multi = false;
     let (title, placeholder, empty, width, actions, tabs, tab, report_query) = if command.json {
         let first_line = read_socket_line(&mut stdin)?;
         let spec: serde_json::Value =
             serde_json::from_str(first_line.trim()).unwrap_or(serde_json::Value::Null);
+        multi = spec["multi"].as_bool() == Some(true);
         let tabs: Vec<crate::control::pick::PickTab> = spec
             .get("tabs")
             .cloned()
@@ -596,6 +598,7 @@ pub(crate) fn run_pick_cli(command: PickCli) -> Result<()> {
         tabs,
         tab,
         report_query,
+        multi,
     });
     writeln!(stream, "{}", serde_json::to_string(&request).unwrap())?;
 
@@ -628,7 +631,14 @@ pub(crate) fn run_pick_cli(command: PickCli) -> Result<()> {
                 }
                 PickStreamEvent::Selected(selected) => {
                     // Plain mode prints the id alone, so `rozi pick | xargs $EDITOR` needs no `jq`.
-                    println!("{}", if json { &line } else { selected });
+                    println!(
+                        "{}",
+                        if json {
+                            &line
+                        } else {
+                            selected.unwrap_or_default()
+                        }
+                    );
                     let _ = std::io::stdout().flush();
                     std::process::exit(0);
                 }
@@ -751,7 +761,7 @@ enum PickStreamEvent<'a> {
     Tab,
     /// The search text changed in a picker that reports it; the producer sends matching rows.
     Query,
-    Selected(&'a str),
+    Selected(Option<&'a str>),
     Cancelled,
     Ignore,
 }
@@ -765,10 +775,12 @@ fn classify_pick_stream_event(value: &serde_json::Value) -> PickStreamEvent<'_> 
         PickStreamEvent::Action
     } else if value.get("query").is_some() {
         PickStreamEvent::Query
+    } else if value["marked"].is_array() && value["selected"].is_null() {
+        PickStreamEvent::Selected(None)
     } else if value.get("selected").is_none() && value.get("tab").is_some() {
         PickStreamEvent::Tab
     } else if let Some(selected) = value.get("selected").and_then(serde_json::Value::as_str) {
-        PickStreamEvent::Selected(selected)
+        PickStreamEvent::Selected(Some(selected))
     } else if value.get("cancelled").is_some() {
         PickStreamEvent::Cancelled
     } else {
@@ -2468,7 +2480,7 @@ mod tests {
         );
         assert_eq!(
             classify_pick_stream_event(&serde_json::json!({ "selected": "feature" })),
-            PickStreamEvent::Selected("feature")
+            PickStreamEvent::Selected(Some("feature"))
         );
 
         assert_eq!(
@@ -2477,7 +2489,7 @@ mod tests {
         );
         assert_eq!(
             classify_pick_stream_event(&serde_json::json!({ "selected": "v1", "tab": "tags" })),
-            PickStreamEvent::Selected("v1")
+            PickStreamEvent::Selected(Some("v1"))
         );
         // Search text is passed on with or without a tab; an untabbed one names nothing else.
         assert_eq!(

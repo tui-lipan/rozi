@@ -396,6 +396,7 @@ to a UI or session:
     "layout-control",
     "pane-control",
     "pane-reveal",
+    "pick-multi",
     "pick-prompt-from-query",
     "pick-query-events",
     "prompt",
@@ -460,6 +461,8 @@ binary treats every published row as an agent and keeps one publisher per pane.
 `remote-extension-runtime` means the binary can run
 [placed extension processes](writing-extensions.md#run-on-the-session-host), as a client and as a host. Both
 need it.
+
+`pick-multi` means a [picker](#pickers) accepts `multi` and returns marked row IDs.
 
 `pick-prompt-from-query` means a picker action's prompt honors `from_query`. An older binary
 ignores it and starts the prompt from `value`.
@@ -1355,6 +1358,9 @@ first shown:
 ```
 
 Selections and actions from a tabbed picker carry the tab: `{"selected":"main","tab":"branches"}`.
+
+With `"multi":true`, press `Ctrl+T` to toggle a mark and move down. Press `Enter` to submit
+all marks on the current tab, even if the filter hides them.
 
 A list longer than the picker's 512 rows can follow the search field: with `"report_query":true`,
 JSON mode prints `{"query":"…","query_seq":N}` each time the text changes, and the producer sends

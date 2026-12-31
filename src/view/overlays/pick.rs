@@ -154,7 +154,9 @@ pub(crate) fn pick_overlay(ctx: &Context<AppRoot>) -> Element {
             .find(|(_, row)| row.id.as_ref().unwrap_or(&row.label) == armed)
             .map(|(index, row)| item_value(index, row))
     });
-    let mut actions = vec![
+    let mut actions = vec![if !page.marked.is_empty() {
+        OverlayAction::new("enter", "select", Msg::PickSubmitMarks, true)
+    } else {
         OverlayAction::new(
             "enter",
             "select",
@@ -163,8 +165,8 @@ pub(crate) fn pick_overlay(ctx: &Context<AppRoot>) -> Element {
                 .get(page.selected)
                 .is_some_and(|row| row.disabled.is_none()),
         )
-        .hint_only(),
-    ];
+        .hint_only()
+    }];
     actions.extend(
         pick.actions
             .iter()
@@ -188,6 +190,43 @@ pub(crate) fn pick_overlay(ctx: &Context<AppRoot>) -> Element {
                 })
             }),
     );
+
+    if pick.multi
+        && !actions.iter().any(|a| {
+            a.key
+                .matches_sequence(&[KeyEvent::new(KeyCode::Char('t'), KeyMods::CTRL)])
+        })
+    {
+        // Advance in display order, which can differ from both snapshot and search order.
+        let items: Vec<_> = entries
+            .iter()
+            .filter_map(|entry| match entry {
+                SearchEntry::Item(item) => Some(item.clone()),
+                _ => None,
+            })
+            .collect();
+        let mut order = tui_lipan::rank_search_palette_indices_with_mode(
+            &items,
+            &page.query,
+            tui_lipan::SearchMatchMode::Hybrid,
+            |_, _, score| score as f64,
+        );
+        if has_groups || !rank {
+            order.sort_unstable();
+        } else {
+            order.sort_by_key(|&i| std::cmp::Reverse(items[i].priority));
+        }
+        let next = order
+            .windows(2)
+            .find(|pair| items[pair[0]].value.index == page.selected)
+            .map(|pair| items[pair[1]].value.index);
+        actions.push(OverlayAction::new(
+            "ctrl-t",
+            "mark",
+            Msg::PickMark(next),
+            true,
+        ));
+    }
 
     let mut palette = OverlayPalette::new(title, pick_key(), Msg::ClosePick, width)
         .entries(entries)
@@ -245,6 +284,19 @@ pub(crate) fn pick_overlay(ctx: &Context<AppRoot>) -> Element {
             ctx.link()
                 .callback(|event: SearchEvent<PickItem>| Msg::PickActivate(event.item.value.index)),
         );
+    if pick.multi {
+        let marks = page.marked.clone();
+        let accent = fg_only(&ctx.state.theme.accent);
+        palette = palette
+            .header_right(format!("{} marked", marks.len()))
+            .item_gutter(Arc::new(move |item, _| {
+                let marked = marks.iter().any(|id| id == item.value.id.as_ref());
+                Some(tui_lipan::ListItemGutter::from_spans([Span::new(
+                    if marked { "● " } else { "  " },
+                )
+                .style(accent)]))
+            }));
+    }
     if let Some(text) = pick_empty_text(pick) {
         palette = palette.empty_text(text);
     }

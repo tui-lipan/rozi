@@ -1412,6 +1412,8 @@ pub enum ControlCommand {
         /// whole. A row snapshot that echoes an older `query_seq` is dropped.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         report_query: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        multi: bool,
     },
     /// Ask for one line of text in a modal prompt, with no picker behind it.
     Prompt {
@@ -5111,6 +5113,7 @@ mod tests {
                 tabs: Vec::new(),
                 tab: None,
                 report_query: false,
+                multi: false,
             },
             source_pane: None,
             source_session: None,

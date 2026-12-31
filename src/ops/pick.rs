@@ -30,6 +30,7 @@ pub(crate) struct PickOpen {
     pub tabs: Vec<PickTab>,
     pub tab: Option<String>,
     pub report_query: bool,
+    pub multi: bool,
     pub extension: Option<crate::control::ExtensionProvenance>,
 }
 
@@ -72,6 +73,7 @@ pub(crate) fn open_pick_stream(
         tabs,
         tab,
         report_query,
+        multi,
         extension,
     } = open;
     if extension.as_ref().is_some_and(|provenance| {
@@ -123,6 +125,7 @@ pub(crate) fn open_pick_stream(
         active,
         standalone: false,
         report_query,
+        multi,
         reply: sender,
     });
     ctx.state.show_pick = true;
@@ -164,6 +167,7 @@ pub(crate) fn open_prompt_stream(
         tabs: Vec::new(),
         tab: None,
         report_query: false,
+        multi: false,
         extension,
     };
     let update = open_pick_stream(ctx, open, sender, ack);
@@ -227,6 +231,15 @@ pub(crate) fn rows_reported(
         .get(page.selected)
         .filter(|_| !answers_search)
         .map(|row| row_id(row).to_string());
+    let before = page.marked.len();
+    page.marked.retain(|id| {
+        rows.iter()
+            .find(|row| row_id(row) == id)
+            .map_or(query_seq.is_some(), |row| row.disabled.is_none())
+    });
+    if index == pick.active && before != page.marked.len() {
+        pick.pending_action = None;
+    }
     page.rows = rows;
     if answers_search {
         page.rows_seq = query_seq.unwrap_or_default();
@@ -373,7 +386,7 @@ pub(crate) fn query_changed(ctx: &mut Context<AppRoot>, query: String) -> Update
     pick.page_mut().query = query;
     let is_empty = pick.page().query.trim().is_empty();
     let disarmed = pick.pending_action.take().is_some();
-    if was_empty != is_empty || disarmed || searching {
+    if was_empty != is_empty || disarmed || searching || pick.multi {
         Update::full()
     } else {
         Update::none()
@@ -387,7 +400,7 @@ pub(crate) fn pick_select(ctx: &mut Context<AppRoot>, index: usize) -> Update {
         page.selected = index;
         // Moving off the armed row disarms it, so a confirmation can never land on a row the user
         // has since navigated to.
-        if moved && pick.pending_action.is_some() {
+        if moved && (pick.multi || pick.pending_action.is_some()) {
             pick.pending_action = None;
             return Update::full();
         }
@@ -395,17 +408,54 @@ pub(crate) fn pick_select(ctx: &mut Context<AppRoot>, index: usize) -> Update {
     Update::none()
 }
 
-pub(crate) fn pick_activate(ctx: &mut Context<AppRoot>, index: usize) -> Update {
+pub(crate) fn toggle_mark(ctx: &mut Context<AppRoot>, next: Option<usize>) -> Update {
+    let Some(pick) = ctx
+        .state
+        .pick
+        .as_mut()
+        .filter(|p| p.multi && p.prompt.is_none())
+    else {
+        return Update::none();
+    };
+    let Some(row) = visible_selected_row(pick) else {
+        return Update::none();
+    };
+    if row.disabled.is_none() {
+        let id = row_id(row).to_owned();
+        let marks = &mut pick.page_mut().marked;
+        if let Some(i) = marks.iter().position(|mark| *mark == id) {
+            marks.remove(i);
+        } else {
+            marks.push(id);
+        }
+    }
+    pick.pending_action = None;
+    if let Some(index) = next {
+        pick.page_mut().selected = index;
+    }
+    Update::full()
+}
+
+fn selection(pick: &PickState, row: Option<&PickRow>) -> serde_json::Value {
+    let mut payload = with_tab(pick, serde_json::json!({ "selected": row.map(row_id) }));
+    if !pick.page().marked.is_empty() {
+        payload["marked"] = serde_json::json!(pick.page().marked);
+    }
+    payload
+}
+
+pub(crate) fn pick_activate(ctx: &mut Context<AppRoot>, index: Option<usize>) -> Update {
     let Some(pick) = ctx.state.pick.as_ref() else {
         return Update::none();
     };
-    let Some(row) = pick.page().rows.get(index) else {
-        return Update::none();
+    let row = match index {
+        Some(i) => pick.page().rows.get(i),
+        None => visible_selected_row(pick),
     };
-    if row.disabled.is_some() {
+    if pick.page().marked.is_empty() && row.is_none_or(|row| row.disabled.is_some()) {
         return Update::none();
     }
-    let payload = with_tab(pick, serde_json::json!({ "selected": row_id(row) }));
+    let payload = selection(pick, row);
     close_with(ctx, &payload);
     Update::full()
 }
@@ -540,22 +590,11 @@ fn report_action(ctx: &mut Context<AppRoot>, index: usize, input: Option<String>
     };
     // The row under the cursor rides along, so an action can be about a row without the caller
     // tracking the highlight itself.
-    let selected = visible_selected_row(pick).map(|row| row_id(row).to_string());
-
-    let mut payload = serde_json::json!({ "action": action.id });
-    if let Some(map) = payload.as_object_mut() {
-        map.insert(
-            "selected".to_string(),
-            match selected {
-                Some(id) => serde_json::Value::String(id),
-                None => serde_json::Value::Null,
-            },
-        );
-        if let Some(text) = input {
-            map.insert("input".to_string(), serde_json::Value::String(text));
-        }
+    let mut payload = selection(pick, visible_selected_row(pick));
+    payload["action"] = action.id.into();
+    if let Some(text) = input {
+        payload["input"] = text.into();
     }
-    let payload = with_tab(pick, payload);
 
     if action.close {
         close_with(ctx, &payload);
@@ -621,6 +660,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    multi: false,
                     sender: tx,
                     ack: ack_tx,
                     worker: None,
@@ -677,6 +717,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    multi: false,
                     sender: tx,
                     ack: ack_tx,
                     worker: None,
@@ -717,6 +758,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    multi: false,
                     sender: tx,
                     ack: ack_tx,
                     worker: None,
@@ -767,6 +809,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    multi: false,
                     sender: tx,
                     ack: ack_tx,
                     worker: None,
@@ -800,6 +843,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    multi: false,
                     sender: tx1,
                     ack: ack_tx1,
                     worker: None,
@@ -821,6 +865,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    multi: false,
                     sender: tx2,
                     ack: ack_tx2,
                     worker: None,
@@ -851,6 +896,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    multi: false,
                     sender: tx,
                     ack: ack_tx,
                     worker: None,
@@ -898,6 +944,7 @@ mod tests {
                 tabs: Vec::new(),
                 tab: None,
                 report_query: false,
+                multi: false,
                 sender: tx,
                 ack: ack_tx,
                 worker: None,
@@ -1251,6 +1298,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    multi: false,
                     sender: tx,
                     ack: ack_tx,
                     worker: None,
@@ -1356,6 +1404,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    multi: false,
                     sender: tx,
                     ack: ack_tx,
                     worker: None,
@@ -1413,6 +1462,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    multi: false,
                     sender: tx,
                     ack: ack_tx,
                     worker: None,
@@ -1439,6 +1489,7 @@ mod tests {
             backend
                 .dispatch(crate::Msg::PickStreamOpen {
                     report_query: false,
+                    multi: false,
                     id: 7,
                     width: None,
                     actions: Vec::new(),
@@ -1511,6 +1562,7 @@ mod tests {
                 tabs,
                 tab: tab.map(str::to_string),
                 report_query,
+                multi: false,
                 extension: None,
                 sender: tx,
                 ack: ack_tx,
@@ -1893,6 +1945,36 @@ mod tests {
             assert_eq!(
                 rx.try_recv().unwrap().trim(),
                 r#"{"selected":"main","tab":"tags"}"#
+            );
+        });
+    }
+
+    #[test]
+    fn search_answers_keep_marks_but_full_snapshots_prune_and_disarm() {
+        with_backend(|ui| {
+            let rx = open_tabbed(ui, vec![], None, vec![confirming("delete", "ctrl-d")]);
+            ui.state_mut().pick.as_mut().unwrap().multi = true;
+            report(ui, None, &["a", "b"]);
+            ui.dispatch(crate::Msg::PickMark(Some(1))).unwrap();
+            ui.dispatch(crate::Msg::PickActionKey(0)).unwrap();
+            ui.dispatch(crate::Msg::PickMark(None)).unwrap();
+            assert!(ui.state().pick.as_ref().unwrap().pending_action.is_none());
+            ui.dispatch(crate::Msg::PickRowsReported {
+                id: 1,
+                tab: None,
+                rows: vec![row("b")],
+                query_seq: Some(1),
+            })
+            .unwrap();
+            assert_eq!(ui.state().pick.as_ref().unwrap().page().marked, ["a", "b"]);
+            ui.dispatch(crate::Msg::PickActionKey(0)).unwrap();
+            report(ui, None, &["b"]);
+            ui.dispatch(crate::Msg::PickActionKey(0)).unwrap();
+            assert!(rx.try_recv().is_none());
+            ui.dispatch(crate::Msg::PickActivate(0)).unwrap();
+            assert_eq!(
+                rx.try_recv().unwrap().trim(),
+                r#"{"marked":["b"],"selected":"b"}"#
             );
         });
     }

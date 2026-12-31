@@ -25,6 +25,7 @@ fn pick_backend(w: u16, h: u16) -> (TestBackend<AppRoot>, rozi::state::PickReply
             tabs: Vec::new(),
             tab: None,
             report_query: false,
+            multi: false,
             sender: tx,
             ack: ack_tx,
             worker: None,
@@ -168,6 +169,7 @@ fn an_empty_collection_shows_producer_copy_and_a_filter_miss_says_no_matches() {
                 tabs: Vec::new(),
                 tab: None,
                 report_query: false,
+                multi: false,
                 sender: tx,
                 ack: ack_tx,
                 worker: None,
@@ -212,6 +214,7 @@ fn a_masked_prompt_hides_its_seed_value() {
         backend
             .dispatch(rozi::Msg::PickStreamOpen {
                 report_query: false,
+                multi: false,
                 width: None,
                 actions: vec![rozi::control::pick::PickAction {
                     id: "token".into(),
@@ -348,6 +351,7 @@ fn a_long_description_never_costs_a_row_its_label() {
                 tabs: Vec::new(),
                 tab: None,
                 report_query: false,
+                multi: false,
                 sender: tx,
                 ack: ack_tx,
                 worker: None,
@@ -425,6 +429,7 @@ fn tabbed_pick_backend(w: u16, h: u16) -> (TestBackend<AppRoot>, rozi::state::Pi
     backend
         .dispatch(rozi::Msg::PickStreamOpen {
             report_query: false,
+            multi: false,
             id: 1,
             title: Some("Git".into()),
             placeholder: None,
@@ -543,4 +548,35 @@ fn a_tabbed_picker_switches_pages_and_keeps_each_filter() {
             r#"{"selected":"feat/tabs","tab":"branches"}"#
         );
     });
+}
+
+#[test]
+fn marks_follow_the_visible_order_and_submit_on_a_disabled_row_or_no_matches() {
+    for filter in [false, true] {
+        rozi::test_support::on_large_stack(move || {
+            let (mut ui, rx) = pick_backend(100, 30);
+            let pick = ui.state_mut().pick.as_mut().unwrap();
+            pick.multi = true;
+            pick.page_mut().rows.swap(1, 2);
+            rendered_lines(&mut ui);
+            for _ in 0..2 {
+                ui.send_key(KeyEvent::new(KeyCode::Char('t'), KeyMods::CTRL))
+                    .unwrap();
+                ui.render();
+            }
+            assert!(rendered_lines(&mut ui).contains("2 marked"));
+            ui.send_key(KeyEvent::new(KeyCode::Char('t'), KeyMods::CTRL))
+                .unwrap();
+            if filter {
+                type_query(&mut ui, "zzzzzz");
+            }
+            press(&mut ui, KeyCode::Enter);
+            let selected = (!filter).then_some("origin/pr-12");
+            let reply: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+            assert_eq!(
+                reply,
+                serde_json::json!({"selected": selected, "marked":["main", "feat/x"]})
+            );
+        });
+    }
 }

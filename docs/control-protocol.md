@@ -911,6 +911,7 @@ the open picker shows a prompt.
 | `actions` | none | Extra key bindings; see [Actions](#actions). |
 | `tabs` | none | Pages under one title; see [Tabs](#tabs). |
 | `tab` | first tab | Tab to open on. |
+| `multi` | `false` | Allow [marking rows](#marking-rows). |
 | `report_query` | `false` | Report the search text as it changes; see [Search text](#search-text). |
 
 ### Send rows
@@ -956,6 +957,22 @@ An action writes an object and keeps the picker open, unless the action declared
 Lines that keep the picker open — actions, tab switches, and search text — are queued for the client. If the
 client stops reading and 64 are waiting, later ones are dropped. The final line — a selection, a
 cancellation, or a closing action — is never dropped and always arrives last.
+
+### Marking rows
+
+With `multi` (`pick-multi`), `Ctrl+T` toggles the highlighted row's mark and moves down unless
+an action uses that key. Disabled rows cannot be marked. Changing the marks disarms confirmation.
+Marks belong to one tab and survive filtering and snapshots with `query_seq`. A snapshot without
+`query_seq` removes marks for missing IDs.
+
+Selections and actions include `marked` in the order marked when the active tab has marks.
+`selected` still names the highlight, even on a disabled row. With marks, `Enter` submits even
+when nothing matches. In that case `selected` is null.
+
+```json
+{"action":"stage","selected":"main","marked":["src/lib.rs","README.md"]}
+{"selected":null,"marked":["src/lib.rs","README.md"],"tab":"files"}
+```
 
 ### Actions
 

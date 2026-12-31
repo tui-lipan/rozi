@@ -392,6 +392,7 @@ pub(super) struct WorkbarFileConfig {
     pub(super) left: Option<Vec<WorkbarSegmentSpec>>,
     pub(super) center: Option<Vec<WorkbarSegmentSpec>>,
     pub(super) right: Option<Vec<WorkbarSegmentSpec>>,
+    pub(super) hidden_segments: Vec<String>,
     pub(super) clock_format: Option<String>,
     pub(super) alert: WorkbarAlertFileConfig,
 }
@@ -986,6 +987,12 @@ fn load_config_for_client(
         config.commands = contributions.commands;
         config.link_handlers = contributions.link_handlers;
         config.context_menus = contributions.context_menus;
+        apply_workbar_config(
+            &mut config.workbar,
+            WorkbarFileConfig::default(),
+            contributions.workbar_segments,
+            &mut warnings,
+        );
         config.active_extensions = contributions.active_ids;
         config.installed_extensions = contributions.installed_ids;
         config.extension_problems = contributions.problem_count;
@@ -1753,10 +1760,15 @@ fn load_config_for_client(
         config.scratchpad.height = clamped;
     }
 
-    apply_workbar_config(&mut config.workbar, parsed.workbar, &mut warnings);
     let contributions =
         extensions.into_contributions(&parsed.extensions.disabled, &parsed.extensions.settings);
     let suggested_keybindings = contributions.suggested_keybindings;
+    apply_workbar_config(
+        &mut config.workbar,
+        parsed.workbar,
+        contributions.workbar_segments,
+        &mut warnings,
+    );
     if !has_explicit_navigation_editors {
         config
             .navigation
@@ -4051,6 +4063,137 @@ command = "open"
                 );
             }
         }
+    }
+
+    #[test]
+    fn extension_workbar_segments_respect_placement_overrides_and_hiding() {
+        use crate::config::BadgeColor;
+        let temp = tempfile::tempdir().unwrap();
+        let load = |text| {
+            load_config_from_text_with_extensions(
+                text,
+                Path::new("config.toml"),
+                scan_with(
+                    temp.path(),
+                    r#"[extension]
+id = "tools"
+api = 1
+[[workbar_segments]]
+name = "open"
+command = "echo open"
+color = "info"
+[[workbar_segments]]
+name = "closed"
+command = "echo closed"
+interval = 5
+"#,
+                ),
+                Vec::new(),
+            )
+        };
+        let defaults = load("");
+        assert!(defaults.warnings.is_empty(), "{:?}", defaults.warnings);
+        let bar = defaults.config.workbar;
+        assert_eq!(bar.right.len(), 4);
+        assert_eq!(bar.right[0].color, Some(BadgeColor::Info));
+        assert_eq!(
+            bar.command_specs()
+                .iter()
+                .map(|(_, secs)| *secs)
+                .collect::<Vec<_>>(),
+            [60, 5]
+        );
+
+        let loaded = load(
+            r#"[workbar]
+left = ["missing.item", "tools.open"]
+center = [{ segment = "tools.open", color = "warning", priority = 99 }]
+right = ["tools.closed"]
+hidden_segments = ["tools.closed"]
+"#,
+        );
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        let bar = loaded.config.workbar;
+        assert_eq!(bar.left.len(), 1);
+        assert_eq!(bar.left[0].color, Some(BadgeColor::Info));
+        assert_eq!(bar.center[0].color, Some(BadgeColor::Warning));
+        assert_eq!(bar.center[0].priority, Some(99));
+        assert!(bar.right.is_empty());
+        assert_eq!(bar.command_specs().len(), 1);
+
+        let disabled = load("[extensions]\ndisabled=['tools']\n[workbar]\nleft=['tools.open']");
+        assert!(disabled.warnings.is_empty(), "{:?}", disabled.warnings);
+        assert!(disabled.config.workbar.command_specs().is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn workbar_polls_identical_commands_with_each_extensions_own_environment() {
+        use crate::config::WorkbarCommand;
+        crate::test_support::on_large_stack(|| {
+            let temp = tempfile::tempdir().unwrap();
+            for id in ["first", "second"] {
+                let directory = temp.path().join(id);
+                std::fs::create_dir(&directory).unwrap();
+                std::fs::write(
+                    directory.join("extension.toml"),
+                    format!(
+                        r#"
+[extension]
+id = "{id}"
+api = 1
+[settings]
+value = 1
+[[workbar_segments]]
+name = "count"
+command = 'test -d "$ROZI_EXTENSION_STATE_DIR" && echo "$ROZI_EXTENSION $ROZI_EXTENSION_CONFIG"'
+"#
+                    ),
+                )
+                .unwrap();
+            }
+            let loaded = load_config_from_text_with_extensions(
+                "[extensions.second]\nvalue=2",
+                Path::new("config.toml"),
+                super::super::extensions::scan_extensions_in(temp.path()),
+                Vec::new(),
+            );
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            let mut backend = tui_lipan::TestBackend::new(crate::AppRoot::default());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while backend.state().command_link.is_none() {
+                backend.pump().unwrap();
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            backend.state_mut().config.workbar = loaded.config.workbar;
+            let epoch = backend.state().workbar.command_epoch;
+            for (command, _) in backend.state().config.workbar.command_specs() {
+                backend
+                    .dispatch(crate::Msg::WorkbarCommandPoll { command, epoch })
+                    .unwrap();
+            }
+            while backend.state().workbar.command_output.len() < 2 {
+                backend.pump().unwrap();
+                assert!(
+                    std::time::Instant::now() < deadline,
+                    "missing workbar output"
+                );
+                std::thread::yield_now();
+            }
+            let state = backend.state_mut();
+            let output = &state.workbar.command_output;
+            assert_eq!(
+                output[&WorkbarCommand::Extension("first.count".into())],
+                r#"first {"value":1}"#
+            );
+            assert_eq!(
+                output[&WorkbarCommand::Extension("second.count".into())],
+                r#"second {"value":2}"#
+            );
+            state.workbar.reconcile(&state.config.workbar);
+            assert!(state.workbar.command_output.is_empty());
+        });
     }
 
     #[test]

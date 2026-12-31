@@ -445,6 +445,56 @@ pub(super) fn validate_context_menu(
     }
 }
 
+pub(super) fn workbar_segments(
+    entries: Vec<super::manifest::ExtensionWorkbarSegmentFile>,
+    extension: &str,
+    directory: &str,
+    env: &[(String, String)],
+    info: &mut ExtensionInfo,
+) -> Vec<crate::config::ExtensionWorkbarSegment> {
+    use crate::config::{
+        BadgeColor, DEFAULT_WORKBAR_COMMAND_INTERVAL_SECS, ExtensionWorkbarSegment,
+    };
+
+    if entries.len() > 2 {
+        info.errors
+            .push("an extension may contribute at most two workbar segments".into());
+        return Vec::new();
+    }
+    let mut segments = Vec::new();
+    for entry in entries {
+        let id = format!("{extension}.{}", entry.name);
+        let interval_secs = entry
+            .interval
+            .unwrap_or(DEFAULT_WORKBAR_COMMAND_INTERVAL_SECS);
+        let color = entry.color.as_deref().and_then(BadgeColor::parse);
+        let problem = if !valid_command_segment(&entry.name) {
+            "name must match [a-z0-9_-]+"
+        } else if info.workbar_segments.contains(&id) {
+            "duplicate name"
+        } else if entry.command.trim().is_empty() {
+            "command must not be empty"
+        } else if interval_secs < 5 {
+            "interval must be at least 5 seconds"
+        } else if entry.color.is_some() && color.is_none() {
+            "unknown color role"
+        } else {
+            info.workbar_segments.push(id.clone());
+            segments.push(ExtensionWorkbarSegment {
+                id,
+                command: entry.command.replace("{extension_dir}", directory),
+                interval_secs,
+                color,
+                env: env.to_vec(),
+            });
+            continue;
+        };
+        info.errors
+            .push(format!("workbar segment `{id}`: {problem}"));
+    }
+    segments
+}
+
 /// Build one `[[sidebar_tabs]]` entry into a namespaced tab.
 ///
 /// Recoverable problems inside the declaration (a clamped interval, one unusable entry) are dropped

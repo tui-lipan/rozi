@@ -1634,7 +1634,7 @@ fn create_session_starts_fresh_instead_of_carrying_current_panes() {
             state
                 .workbar
                 .command_in_flight
-                .insert("date".to_string(), 3);
+                .insert(crate::config::WorkbarCommand::Shell("date".into()), 3);
             // Simulate a profile-seeded session: the current pane carries a command.
             state.current_mut().workspaces[0].panes[0].identity.launch =
                 Some(crate::pane::launch::PaneLaunch::shell("nvim"));
@@ -1689,7 +1689,13 @@ fn create_session_starts_fresh_instead_of_carrying_current_panes() {
             Some(&crate::config::SidebarTabId::new("sessions"))
         );
         assert_eq!(state.workbar.command_epoch, 3);
-        assert_eq!(state.workbar.command_in_flight.get("date"), Some(&3));
+        assert_eq!(
+            state
+                .workbar
+                .command_in_flight
+                .get(&crate::config::WorkbarCommand::Shell("date".into())),
+            Some(&3)
+        );
         backend.render();
         assert!(
             backend.take_cursor_trail_skip(),

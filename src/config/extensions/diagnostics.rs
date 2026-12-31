@@ -181,6 +181,14 @@ pub(crate) fn report_sections(
     );
     push_section(
         &mut sections,
+        "Workbar segments",
+        info.workbar_segments
+            .iter()
+            .map(|id| info_row("Segment", id.clone()))
+            .collect(),
+    );
+    push_section(
+        &mut sections,
         "Context menus",
         info.context_menus
             .iter()
@@ -436,6 +444,7 @@ mod tests {
             commands: vec!["tasks.run".to_string()],
             link_handlers: Vec::new(),
             context_menus: Vec::new(),
+            workbar_segments: Vec::new(),
             services: vec!["tasks.watch".to_string()],
             agents: vec!["tasks.worker".to_string()],
             sidebar_tabs: vec!["tasks.list".to_string()],

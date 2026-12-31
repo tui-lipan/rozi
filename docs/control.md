@@ -389,6 +389,7 @@ to a UI or session:
     "command-visibility",
     "context-menus",
     "detached-session-create",
+    "extension-bar-segments",
     "extension-link-handlers",
     "extension-state-dir",
     "file-context-menus",

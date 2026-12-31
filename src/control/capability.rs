@@ -65,6 +65,8 @@ pub enum ControlCapability {
     DetachedSessionCreate,
     /// Extension manifests accept link handlers.
     ExtensionLinkHandlers,
+    /// Extension manifests accept `[[workbar_segments]]`.
+    ExtensionBarSegments,
     /// This host's extension runtime gives every process it starts a state directory on that host.
     ExtensionStateDir,
     /// Context menus accept file, directory and git-file targets in the sidebar.
@@ -156,7 +158,7 @@ pub enum ControlCapability {
 
 impl ControlCapability {
     /// Every control capability this binary has, in name order.
-    pub const ALL: [ControlCapability; 57] = [
+    pub const ALL: [ControlCapability; 58] = [
         ControlCapability::AgentAnswers,
         ControlCapability::AgentAskNoReply,
         ControlCapability::AgentAskNow,
@@ -179,6 +181,7 @@ impl ControlCapability {
         ControlCapability::CommandVisibility,
         ControlCapability::ContextMenus,
         ControlCapability::DetachedSessionCreate,
+        ControlCapability::ExtensionBarSegments,
         ControlCapability::ExtensionLinkHandlers,
         ControlCapability::ExtensionStateDir,
         ControlCapability::FileContextMenus,
@@ -241,6 +244,7 @@ impl ControlCapability {
             ControlCapability::CommandVisibility => "command-visibility",
             ControlCapability::ContextMenus => "context-menus",
             ControlCapability::DetachedSessionCreate => "detached-session-create",
+            ControlCapability::ExtensionBarSegments => "extension-bar-segments",
             ControlCapability::ExtensionLinkHandlers => "extension-link-handlers",
             ControlCapability::ExtensionStateDir => "extension-state-dir",
             ControlCapability::FileContextMenus => "file-context-menus",

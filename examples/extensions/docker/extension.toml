@@ -5,6 +5,11 @@ description = "Inspect and manage local Docker containers through rozi pick"
 version = "1.0.0"
 api = 1
 
+[[workbar_segments]]
+name = "running"
+command = 'python "{extension_dir}/bin/docker_tools.py" count'
+color = "info"
+
 [[commands]]
 id = "containers"
 label = "Docker containers…"

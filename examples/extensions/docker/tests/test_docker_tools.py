@@ -31,6 +31,21 @@ def docker_result(records: list[dict[str, object]]) -> subprocess.CompletedProce
 
 
 class DockerDiscoveryTests(unittest.TestCase):
+    @mock.patch.dict(docker_tools.os.environ, ROZI_EXTENSION="docker")
+    @mock.patch.object(sys, "argv", [str(SCRIPT), "count"])
+    def test_workbar_counts_running_containers_and_hides_empty_results(self):
+        with mock.patch.object(docker_tools, "docker") as docker, mock.patch("builtins.print") as output:
+            docker.return_value.stdout = "aaa\nbbb\n"
+            self.assertEqual(docker_tools.main(), 0)
+            docker.assert_called_once_with("container", "ls", "--filter", "status=running", "--quiet")
+            output.assert_called_once_with("Docker 2")
+            output.reset_mock()
+            docker.return_value.stdout = ""
+            self.assertEqual(docker_tools.main(), 0)
+            docker.side_effect = docker_tools.DockerError("Docker daemon unavailable")
+            self.assertEqual(docker_tools.main(), 1)
+            output.assert_not_called()
+
     def test_line_delimited_json_is_normalized_grouped_and_sorted(self) -> None:
         result = docker_result(
             [

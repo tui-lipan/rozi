@@ -370,6 +370,15 @@ pub(crate) enum PaneKind {
 }
 
 impl PaneKind {
+    pub(crate) fn desktop_effects(self, ctx: &Context<AppRoot>, pane: &Pane) -> bool {
+        let floating = match self {
+            Self::Floating | Self::Popup | Self::Spatial => true,
+            Self::Scratch => pane.floating,
+            Self::Tiled | Self::Fullscreen => false,
+        };
+        animation::desktop_pane_effects(ctx, floating)
+    }
+
     fn is_special(self) -> bool {
         matches!(self, Self::Floating | Self::Popup | Self::Scratch)
     }
@@ -400,18 +409,23 @@ pub(super) fn pane_frame_chrome(
     let border_mode = pane_config.border_mode;
     let show_border =
         border_mode.draws_frames() || (kind.is_special() && pane_config.keep_special_borders);
-    let border_style = match kind {
-        PaneKind::Fullscreen => ctx
-            .state
-            .config
-            .pane
-            .fullscreen_border_style
-            .to_border_style(),
-        PaneKind::Scratch => ctx.state.config.pane.scratch_border_style.to_border_style(),
-        PaneKind::Floating | PaneKind::Popup => {
-            ctx.state.config.pane.float_border_style.to_border_style()
+    let styles = &ctx.state.config.pane;
+    let border = match kind {
+        PaneKind::Fullscreen => styles.fullscreen_border_style,
+        PaneKind::Scratch => styles.scratch_border_style,
+        PaneKind::Floating | PaneKind::Popup => styles.float_border_style,
+        PaneKind::Tiled | PaneKind::Spatial => styles.border_style,
+    };
+    // A standard Frame may replace its glyphs with a pixel outline joined to the heading.
+    // Request literal box drawing for terminal-style panes, including the scale overlay.
+    let border_style = if !kind.desktop_effects(ctx, pane)
+        && ctx.state.config.input.frontend != crate::config::InputFrontend::Terminal
+    {
+        BorderStyle::Custom {
+            glyphs: border.cell_glyphs(),
         }
-        PaneKind::Tiled | PaneKind::Spatial => ctx.state.config.pane.border_style.to_border_style(),
+    } else {
+        border.to_border_style()
     };
     let mode_color = (focused
         && kind != PaneKind::Popup
@@ -1817,7 +1831,7 @@ pub(crate) fn pane_element(
         .border(show_border)
         .detached_heading(
             pane_config.detached_titlebar
-                && ctx.state.config.desktop_effects == crate::config::DesktopEffects::Full
+                && kind.desktop_effects(ctx, pane)
                 && show_bar
                 && show_border
                 && !hide_frame_border

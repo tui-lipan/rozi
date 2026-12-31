@@ -78,8 +78,16 @@ fn spatial_preview(
     let content: Element = if source.unavailable.is_some() || rect.h < 3. || rect.w < 5. {
         Text::new(title).style(style).into()
     } else {
+        let border = if animation::desktop_pane_effects(ctx, true) {
+            BorderStyle::Plain
+        } else {
+            BorderStyle::Custom {
+                glyphs: BorderGlyphs::PLAIN,
+            }
+        };
         Frame::new()
             .border(true)
+            .border_style(border)
             .style(style)
             .title(title)
             .child(terminal_preview(
@@ -370,27 +378,20 @@ fn layer_drag(
 /// Dashed edges with the corners of the user's tiled `border_style`: a guide where a pane will go,
 /// not a pane. Heavy styles keep heavy dashes, since a light dash does not join a heavy corner.
 fn drop_outline_glyphs(style: PaneBorderStyle) -> BorderGlyphs {
-    let ([top_left, top_right, bottom_left, bottom_right], [horizontal, vertical]) = match style {
-        PaneBorderStyle::Rounded => (["╭", "╮", "╰", "╯"], ["╌", "╎"]),
-        PaneBorderStyle::Double => (["╔", "╗", "╚", "╝"], ["╌", "╎"]),
+    let edges = match style {
         PaneBorderStyle::Thick
         | PaneBorderStyle::HeavyDoubleDashed
         | PaneBorderStyle::HeavyTripleDashed
-        | PaneBorderStyle::HeavyQuadrupleDashed => (["┏", "┓", "┗", "┛"], ["╍", "╏"]),
-        PaneBorderStyle::Plain
-        | PaneBorderStyle::LightDoubleDashed
-        | PaneBorderStyle::LightTripleDashed
-        | PaneBorderStyle::LightQuadrupleDashed => (["┌", "┐", "└", "┘"], ["╌", "╎"]),
-    };
+        | PaneBorderStyle::HeavyQuadrupleDashed => PaneBorderStyle::HeavyDoubleDashed,
+        _ => PaneBorderStyle::LightDoubleDashed,
+    }
+    .cell_glyphs();
     BorderGlyphs {
-        top_left,
-        top: horizontal,
-        top_right,
-        left: vertical,
-        right: vertical,
-        bottom_left,
-        bottom: horizontal,
-        bottom_right,
+        top: edges.top,
+        bottom: edges.bottom,
+        left: edges.left,
+        right: edges.right,
+        ..style.cell_glyphs()
     }
 }
 
@@ -554,9 +555,9 @@ pub(crate) fn render_workspace_panes(
     // separately because a reveal must keep its title inside the effected pane frame.
     let spatial = workspace.layout_kind == crate::layout::model::LayoutKind::Spatial;
     let merge_layering = pane_config.border_mode.merges_frames();
-    let pane_surfaces = animation::desktop_effects(ctx);
+    let spatial_effects = animation::desktop_pane_effects(ctx, true);
     // On the desktop, Spatial tiles look and move like floating panes: no seams between them.
-    let divider_mode = pane_config.border_mode.draws_dividers() && !(spatial && pane_surfaces);
+    let divider_mode = pane_config.border_mode.draws_dividers() && !(spatial && spatial_effects);
     let mut divider_panes = Vec::new();
     let mut divider_title_panes = Vec::new();
     let mut divider_alerts = Vec::new();
@@ -570,8 +571,6 @@ pub(crate) fn render_workspace_panes(
     // Floats moving into the tray or back out travel above the others, whatever their stacking.
     let mut tray_bound: Vec<(FloatRect, Element, bool)> = Vec::new();
     let mut fullscreen_panes: Vec<(FloatRect, Element, bool)> = Vec::new();
-    let rounded_tiles =
-        !spatial && animation::rounds_tiles(ctx, pane_config.border_mode, workspace.panes.len());
     // Tiles off screen need no surface of their own. The margin leaves room for a shadow.
     let screen = layer.visible_bounds.unwrap_or(bounds);
     let on_screen = |rect: FloatRect| {
@@ -624,6 +623,18 @@ pub(crate) fn render_workspace_panes(
         if pane.minimized && minimize >= 1.0 {
             continue;
         }
+        let kind = if layer.scratch {
+            PaneKind::Scratch
+        } else if pane.fullscreen {
+            PaneKind::Fullscreen
+        } else if pane.floating {
+            PaneKind::Floating
+        } else if spatial {
+            PaneKind::Spatial
+        } else {
+            PaneKind::Tiled
+        };
+        let pane_surfaces = kind.desktop_effects(ctx, pane);
         // A pane away in a drag to another window shows only beside the pointer, once it has
         // shrunk into the picture of it there.
         if !layer.scratch && ctx.state.drag_and_drop.is_away(pane.id) {
@@ -844,19 +855,8 @@ pub(crate) fn render_workspace_panes(
             title_on_divider,
             title_on_seam,
         };
-        let kind = if layer.scratch {
-            PaneKind::Scratch
-        } else if pane.fullscreen {
-            PaneKind::Fullscreen
-        } else if pane.floating {
-            PaneKind::Floating
-        } else if spatial {
-            PaneKind::Spatial
-        } else {
-            PaneKind::Tiled
-        };
         let fade = animation::pane_fade(ctx, pane);
-        let (layout_rect, surface_style, surface_motion) = if pane_surfaces && !scales {
+        let (layout_rect, mut surface_style, surface_motion) = if pane_surfaces && !scales {
             let local_moving = ctx
                 .state
                 .moving_pane
@@ -1051,23 +1051,6 @@ pub(crate) fn render_workspace_panes(
         } else {
             (render_rect, animation::PaneSurfaceStyle::default(), !scales)
         };
-        // Keep the tile's shadow at rest and through motion. Paint effects and Scale draw the
-        // pane themselves until it settles.
-        let mut surface_style = if rounded_tiles
-            && !pane.floating
-            && !pane.fullscreen
-            && !scales
-            && !revealing_now
-            && surface_style.chrome.is_none()
-        {
-            animation::PaneSurfaceStyle {
-                promote: true,
-                chrome: Some(animation::tile_chrome()),
-                ..surface_style
-            }
-        } else {
-            surface_style
-        };
         let preview = kind == PaneKind::Spatial && workspace.spatial.preview();
         let element = if preview {
             spatial_preview(ctx, pane, layout_rect, focused_pane == Some(pane.id))
@@ -1099,7 +1082,7 @@ pub(crate) fn render_workspace_panes(
             kind,
         );
         // The surface clips the whole pane, including the frame. Let square strokes reach
-        // the corners without losing the tile, floating or drag shadow. Spatial previews
+        // the corners without losing the floating or drag shadow. Spatial previews
         // draw their own thumbnail instead of the configured pane frame.
         if !preview
             && chrome.show_border

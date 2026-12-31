@@ -29,6 +29,17 @@ pub(crate) fn desktop_effects(ctx: &Context<AppRoot>) -> bool {
         && ctx.state.config.desktop_effects == crate::config::DesktopEffects::Full
 }
 
+/// Pane preferences never change the desktop styling of a picker or dialog.
+pub(crate) fn desktop_pane_effects(ctx: &Context<AppRoot>, floating: bool) -> bool {
+    use crate::config::DesktopPaneEffects;
+    desktop_effects(ctx)
+        && match ctx.state.config.desktop_pane_effects {
+            DesktopPaneEffects::Off => false,
+            DesktopPaneEffects::Floating => floating,
+            DesktopPaneEffects::All => true,
+        }
+}
+
 /// Whether the host can composite modal backdrop dimming on the GPU without repainting surface 0.
 pub(crate) fn host_composited_modal_backdrop(ctx: &Context<AppRoot>) -> bool {
     host_can_composite_modal_dim(ctx) && !ctx.state.dialog_owns_backdrop()
@@ -241,46 +252,12 @@ pub(crate) fn floating_pane_chrome() -> tui_lipan::style::OverlayChrome {
     )
 }
 
-/// Rounded corners and a shadow lighter than a floating pane's, so floats still sit above tiles.
-pub(crate) fn tile_chrome() -> tui_lipan::style::OverlayChrome {
-    tui_lipan::style::OverlayChrome::rounded(0.75).shadow(
-        tui_lipan::style::OverlayShadow::soft()
-            .opacity(0.3)
-            .blur(1.5)
-            .offset(0.0, 0.35),
-    )
-}
-
-/// Whether rounded tiles are asked for and can apply: the setting is on, under full effects and
-/// separate borders.
-fn tiles_are_cards(
-    ctx: &Context<AppRoot>,
-    border_mode: crate::pane::chrome::PaneBorderMode,
-) -> bool {
-    desktop_effects(ctx)
-        && ctx.state.config.desktop_rounded_tiles
-        && border_mode == crate::pane::chrome::PaneBorderMode::Separate
-}
-
-/// Whether a workspace with `panes` panes rounds its tiles. Each rounded tile is a surface of its
-/// own, and a workspace switch shows two workspaces at once: a workspace too full for both to fit
-/// keeps square tiles, rather than rounding some of them and not others.
-pub(crate) fn rounds_tiles(
-    ctx: &Context<AppRoot>,
-    border_mode: crate::pane::chrome::PaneBorderMode,
-    panes: usize,
-) -> bool {
-    // Surface 0, plus a slide's page and a few overlays and resize strips, per workspace.
-    const RESERVED: usize = 3;
-    tiles_are_cards(ctx, border_mode)
-        && panes + RESERVED <= ctx.host_surface_limit().saturating_sub(1) / 2
-}
-
 /// Whether `visible` Spatial tiles can all be drawn as the floating panes they behave like. Beyond
 /// what the host has surfaces for, all of them stay flat rather than some.
 pub(crate) fn floats_spatial_tiles(ctx: &Context<AppRoot>, visible: usize) -> bool {
     const RESERVED: usize = 3;
-    desktop_effects(ctx) && visible + RESERVED <= ctx.host_surface_limit().saturating_sub(1) / 2
+    desktop_pane_effects(ctx, true)
+        && visible + RESERVED <= ctx.host_surface_limit().saturating_sub(1) / 2
 }
 
 /// A deeper shadow for a pane the pointer is carrying.

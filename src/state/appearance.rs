@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 
 use crate::pane::chrome::step_ring;
-use tui_lipan::style::SplitterPalette;
+use tui_lipan::style::{BorderGlyphs, SplitterPalette};
 use tui_lipan::{BorderStyle, CapStyle};
 use tui_lipan::{Color, ScrollbarPalette, Style, SurfacePalette, Theme, ThemePalette};
 
@@ -378,6 +378,40 @@ impl PaneBorderStyle {
 
     pub fn prev(self) -> Self {
         step_ring(Self::all(), self, true)
+    }
+
+    /// Literal terminal strokes for a pane or the outline of its drop target.
+    pub(crate) fn cell_glyphs(self) -> BorderGlyphs {
+        let [top_left, top_right, bottom_left, bottom_right] = match self {
+            Self::Rounded => ["╭", "╮", "╰", "╯"],
+            Self::Double => ["╔", "╗", "╚", "╝"],
+            Self::Thick
+            | Self::HeavyDoubleDashed
+            | Self::HeavyTripleDashed
+            | Self::HeavyQuadrupleDashed => ["┏", "┓", "┗", "┛"],
+            _ => ["┌", "┐", "└", "┘"],
+        };
+        let (horizontal, vertical) = match self {
+            Self::Plain | Self::Rounded => ("─", "│"),
+            Self::Double => ("═", "║"),
+            Self::Thick => ("━", "┃"),
+            Self::LightDoubleDashed => ("╌", "╎"),
+            Self::HeavyDoubleDashed => ("╍", "╏"),
+            Self::LightTripleDashed => ("┄", "┆"),
+            Self::HeavyTripleDashed => ("┅", "┇"),
+            Self::LightQuadrupleDashed => ("┈", "┊"),
+            Self::HeavyQuadrupleDashed => ("┉", "┋"),
+        };
+        BorderGlyphs {
+            top_left,
+            top_right,
+            bottom_left,
+            bottom_right,
+            top: horizontal,
+            bottom: horizontal,
+            left: vertical,
+            right: vertical,
+        }
     }
 
     pub fn to_border_style(self) -> BorderStyle {

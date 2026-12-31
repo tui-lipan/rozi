@@ -2250,6 +2250,31 @@ mod tests {
                 crate::config::DesktopSecondInstance::NewWindow
             );
 
+            // Preview the terminal look, cancel, then save floating-only without changing dialogs.
+            use crate::config::DesktopPaneEffects;
+            let panes = Msg::SettingsActivate(SettingsAction::DesktopPaneEffects);
+            backend.dispatch(panes).unwrap();
+            backend.dispatch(Msg::SettingsChoiceSelect(0)).unwrap();
+            assert_eq!(
+                backend.state().config.desktop_pane_effects,
+                DesktopPaneEffects::Off
+            );
+            assert!(backend.state().theme.overlay_chrome.modal.is_some());
+            backend.dispatch(Msg::SettingsChoiceCancel).unwrap();
+            assert_eq!(
+                backend.state().config.desktop_pane_effects,
+                DesktopPaneEffects::All
+            );
+            backend
+                .dispatch(Msg::SettingsActivate(SettingsAction::DesktopPaneEffects))
+                .unwrap();
+            backend.dispatch(Msg::SettingsChoicePick(1)).unwrap();
+            backend.dispatch(Msg::DesktopSettingsSaved).unwrap();
+            assert_eq!(
+                crate::config::load_config().config.desktop_pane_effects,
+                DesktopPaneEffects::Floating
+            );
+
             // Plain effects take the rounded, shadowed chrome off dialogs as soon as they save.
             assert!(backend.state().theme.overlay_chrome.modal.is_some());
             backend
@@ -2264,7 +2289,7 @@ mod tests {
             for action in [
                 SettingsAction::DesktopFloatingActiveOpacity,
                 SettingsAction::DesktopFloatingInactiveOpacity,
-                SettingsAction::DesktopRoundedTiles,
+                SettingsAction::DesktopPaneEffects,
             ] {
                 assert_eq!(
                     action.disabled_reason(&backend.state().config),

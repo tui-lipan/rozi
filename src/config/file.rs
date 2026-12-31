@@ -144,6 +144,7 @@ struct FileConfig {
 struct DesktopFileConfig {
     second_instance: Option<String>,
     effects: Option<String>,
+    pane_effects: Option<String>,
     rounded_tiles: Option<bool>,
     floating_active_opacity: Option<f32>,
     floating_inactive_opacity: Option<f32>,
@@ -1037,8 +1038,18 @@ fn load_config_for_client(
             )),
         }
     }
-    if let Some(rounded_tiles) = parsed.desktop.rounded_tiles {
-        config.desktop_rounded_tiles = rounded_tiles;
+    if let Some(mode) = parsed.desktop.pane_effects.as_deref() {
+        match mode {
+            "off" => config.desktop_pane_effects = DesktopPaneEffects::Off,
+            "floating" => config.desktop_pane_effects = DesktopPaneEffects::Floating,
+            "all" => config.desktop_pane_effects = DesktopPaneEffects::All,
+            _ => warnings.push(format!(
+                "Ignored desktop.pane_effects {mode:?} (expected off, floating or all)"
+            )),
+        }
+    } else if parsed.desktop.rounded_tiles == Some(false) {
+        // The old switch applied only to tiles. A saved pane_effects choice takes priority.
+        config.desktop_pane_effects = DesktopPaneEffects::Floating;
     }
     if let Some(option_as_alt) = parsed.desktop.macos_option_as_alt.as_deref() {
         match option_as_alt {
@@ -2295,6 +2306,24 @@ mod file_tests {
                 .iter()
                 .any(|warning| warning.contains("desktop.font.size"))
         );
+    }
+
+    #[test]
+    fn desktop_pane_effects_override_the_legacy_tile_switch() {
+        use DesktopPaneEffects::*;
+        for (settings, expected) in [
+            ("", All),
+            ("rounded_tiles = true", All),
+            ("rounded_tiles = false", Floating),
+            ("pane_effects = \"floating\"", Floating),
+            ("rounded_tiles = false\npane_effects = \"all\"", All),
+            ("rounded_tiles = true\npane_effects = \"off\"", Off),
+        ] {
+            let text = format!("[desktop]\n{settings}");
+            let loaded = load_config_from_text(&text, Path::new("config.toml"));
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            assert_eq!(loaded.config.desktop_pane_effects, expected, "{settings}");
+        }
     }
 
     #[test]

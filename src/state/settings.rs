@@ -238,7 +238,7 @@ settings_actions! {
     DesktopOptionAsAlt,
     DesktopSecondInstance,
     DesktopEffects,
-    DesktopRoundedTiles,
+    DesktopPaneEffects,
     DesktopFloatingActiveOpacity,
     DesktopFloatingInactiveOpacity,
 }
@@ -294,6 +294,7 @@ impl SettingsAction {
             Self::ChooseTitlebar
                 | Self::ChooseWorkbar
                 | Self::DesktopFamily
+                | Self::DesktopPaneEffects
                 | Self::DesktopLigatures
         ) || self.choice().is_some_and(|choice| choice.previews())
     }
@@ -376,15 +377,20 @@ impl SettingsAction {
         match self {
             Self::DesktopFloatingActiveOpacity
             | Self::DesktopFloatingInactiveOpacity
-            | Self::DesktopRoundedTiles
+            | Self::DesktopPaneEffects
             | Self::ToggleDetachedTitlebar
                 if config.desktop_effects == crate::config::DesktopEffects::Plain =>
             {
                 Some("Needs full effects")
             }
-            Self::DesktopRoundedTiles | Self::ToggleDetachedTitlebar
-                if pane.border_mode != PaneBorderMode::Separate =>
+            Self::DesktopFloatingActiveOpacity
+            | Self::DesktopFloatingInactiveOpacity
+            | Self::ToggleDetachedTitlebar
+                if config.desktop_pane_effects == crate::config::DesktopPaneEffects::Off =>
             {
+                Some("Needs pane effects")
+            }
+            Self::ToggleDetachedTitlebar if pane.border_mode != PaneBorderMode::Separate => {
                 Some("Needs separate borders")
             }
             Self::CycleTitleStyle | Self::ToggleDetachedTitlebar if !pane.show_titles => {

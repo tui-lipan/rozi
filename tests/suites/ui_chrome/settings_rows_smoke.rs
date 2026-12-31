@@ -1118,7 +1118,7 @@ fn desktop_remembers_the_detached_bar_across_layout_changes() {
                 .lines()
                 .zip(desktop.lines().skip(1))
                 .any(|(above, below)| {
-                    setting_label_matches(above, "Rounded tiles")
+                    setting_label_matches(above, "Pane effects")
                         && setting_label_matches(below, "Detached bar")
                 }),
             "{desktop}"

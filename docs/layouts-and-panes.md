@@ -185,8 +185,8 @@ Borderless tiles still scroll with the mouse wheel and keep the last column for 
 - A new tile opens beside the focused one at the same size. Closing one leaves a gap. Choose
   **Tidy spatial canvas** in the command palette to pack tiles together while keeping their sizes.
 
-In `rozi-desktop` tiles look like floating panes, with rounded corners, a shadow and the same
-[opacity settings](configuration.md#desktop), and the canvas follows the pointer smoothly.
+In `rozi-desktop`, Spatial tiles follow the [pane effects and opacity settings](configuration.md#desktop)
+for floating panes.
 
 Press `Ctrl+B`, then `i` for an overview of the workspace. Pick a pane with the arrows or a click
 and press `Enter` to work in it. The overview shows pane titles and status. In a terminal it shows

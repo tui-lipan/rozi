@@ -114,7 +114,7 @@ See [Configuration](configuration.md), [Keybindings](keybindings.md), and [Theme
   [Record a pane or the UI](recording.md).
 - Run hooks when pane, focus, workspace, session, or profile events occur.
 - Build extensions with static navigation targets plus out-of-process commands, services, tabbed
-  pickers, activity rows, and notifications.
+  [pickers](control.md#pickers) with previews and multiple selection, activity rows, and notifications.
 - Place an extension's commands, services, and sidebar tabs on the host of an attached session, so
   they run on a remote machine from a verified copy of the extension and reach your client only
   through rozi. See [Run on the session host](writing-extensions.md#run-on-the-session-host).

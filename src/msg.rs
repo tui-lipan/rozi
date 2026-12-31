@@ -909,6 +909,8 @@ pub enum Msg {
         tabs: Vec<crate::control::pick::PickTab>,
         tab: Option<String>,
         report_query: bool,
+        preview: bool,
+        multi: bool,
         extension: Option<crate::control::ExtensionProvenance>,
         worker: Option<crate::control::WorkerId>,
         sender: crate::state::PickReply,
@@ -942,6 +944,13 @@ pub enum Msg {
         /// The search text these rows answer, by the number it was reported with.
         query_seq: Option<u64>,
     },
+    PickPreviewReported {
+        id: u64,
+        tab: Option<String>,
+        preview: crate::control::pick::PickPreview,
+    },
+    PickPreviewDue(u64, u64),
+    PickPreviewScroll(usize),
     /// A tab of the picker was chosen; the index is into `PickState::pages`.
     PickTabSelected(usize),
     /// A `pick` stream closed.
@@ -950,6 +959,8 @@ pub enum Msg {
     },
     ClosePick,
     PickSelect(usize),
+    PickMark(Option<usize>),
+    PickSubmitMarks,
     PickActivate(usize),
     ServicesTick {
         epoch: u64,

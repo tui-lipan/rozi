@@ -620,7 +620,7 @@ impl Component for AppRoot {
         #[cfg(not(all(unix, feature = "native-pane")))]
         let update = Update::none();
         crate::view::animation::sync_workspace_slide(ctx);
-        update
+        update.merge(ops::pick::sync_preview(ctx))
     }
 
     fn on_close_requested(&mut self, ctx: &mut Context<Self>) -> Update {

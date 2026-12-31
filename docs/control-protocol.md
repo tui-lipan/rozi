@@ -911,6 +911,8 @@ the open picker shows a prompt.
 | `actions` | none | Extra key bindings; see [Actions](#actions). |
 | `tabs` | none | Pages under one title; see [Tabs](#tabs). |
 | `tab` | first tab | Tab to open on. |
+| `preview` | `false` | Request [previews](#previews) beside the list. |
+| `multi` | `false` | Allow [marking rows](#marking-rows). |
 | `report_query` | `false` | Report the search text as it changes; see [Search text](#search-text). |
 
 ### Send rows
@@ -957,6 +959,45 @@ Lines that keep the picker open — actions, tab switches, and search text — a
 client stops reading and 64 are waiting, later ones are dropped. The final line — a selection, a
 cancellation, or a closing action — is never dropped and always arrives last.
 
+### Previews
+
+With `"preview":true` (`pick-preview`), `width` still sizes the list. When there is room on its
+right, rozi reports the first highlighted row and changes to the highlight, including those
+caused by row snapshots. It skips disabled rows and sends no requests while the preview is
+hidden. Rapid moves are combined. The latest highlight survives a full event queue.
+
+```json
+{"highlighted":"src/lib.rs","tab":"files"}
+```
+
+Only send a preview in response to `highlighted`. Older versions ignore the opening field but
+can interpret a preview reply as an empty row snapshot. Include `tab` only for a tabbed picker.
+
+```json
+{"preview":{"id":"src/lib.rs","kind":"diff","text":"@@ -1 +1 @@\n-mod old;\n+mod new;\n"},"tab":"files"}
+```
+
+`kind` defaults to `text`. For `diff`, send a unified diff. rozi expands tabs to four spaces,
+removes control characters except newlines and keeps up to 64 KiB of text. Answers for another
+row or tab are ignored. Send another answer for the same ID to update the preview. Scroll it
+with the wheel or with `Alt+Up` and `Alt+Down` unless an action uses the chord.
+
+### Marking rows
+
+With `multi` (`pick-multi`), `Ctrl+T` toggles the highlighted row's mark and moves down unless
+an action uses that key. Disabled rows cannot be marked. Changing the marks disarms confirmation.
+Marks belong to one tab and survive filtering and snapshots with `query_seq`. A snapshot without
+`query_seq` removes marks for missing IDs.
+
+Selections and actions include `marked` in the order marked when the active tab has marks.
+`selected` still names the highlight, even on a disabled row. With marks, `Enter` submits even
+when nothing matches. In that case `selected` is null.
+
+```json
+{"action":"stage","selected":"main","marked":["src/lib.rs","README.md"]}
+{"selected":null,"marked":["src/lib.rs","README.md"],"tab":"files"}
+```
+
 ### Actions
 
 | Field | Type | Default | Meaning |
@@ -966,7 +1007,13 @@ cancellation, or a closing action — is never dropped and always arrives last.
 | `label` | string | required | Footer label. |
 | `prompt` | string or object | none | Opens a text prompt over the picker and returns `input`. A string is the title. |
 | `close` | bool | `false` | Closes the picker after the action. |
+| `copy` | bool | `false` | Copy IDs on the machine showing the picker when the action fires. |
 | `confirm` | bool | `false` | Requires a second press on the same row. Built-in pickers bind destructive actions to `ctrl-k` with `confirm`; use the same key for delete, remove, or kill actions. |
+
+On an action with `"copy":true` (`pick-copy`), rozi copies the marked IDs in order, or the
+highlighted ID if nothing is marked. Disabled rows are never copied. rozi strips control characters
+within IDs and joins them with one newline between IDs. The action reply includes `"copied":true`
+only when the client accepts the clipboard write. Older clients ignore `copy`.
 
 rozi omits an action with an empty `id` or an invalid key chord.
 
@@ -1060,7 +1107,7 @@ snapshot without `query_seq`, it stays on the row it was on.
 
 `rozi pick` has a plain one-label-per-line mode and a JSON mode. In JSON mode, the first stdin line
 holds the picker fields and optional initial `rows`, which fill the tab the picker opens on; later
-lines are row snapshots:
+lines are row snapshots or preview replies:
 
 ```sh
 printf '%s\n' '{"title":"Branches","rows":[{"id":"main","label":"main"}]}' |

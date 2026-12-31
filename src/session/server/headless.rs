@@ -6767,6 +6767,8 @@ mod tests {
                 tabs: Vec::new(),
                 tab: None,
                 report_query: false,
+                preview: false,
+                multi: false,
             },
             ControlCommand::Prompt {
                 title: "Name".to_string(),

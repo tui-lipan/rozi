@@ -2712,6 +2712,34 @@ fn remote_tree_showing(
     (backend, outbound)
 }
 
+#[test]
+fn sidebar_roots_follow_the_scratchpad_only_for_local_sessions() {
+    crate::test_support::on_large_stack(|| {
+        let (mut backend, outbound) = remote_tree_showing("loaded.rs");
+        let dir = tempfile::tempdir().unwrap();
+        let here = dir.path().to_str().unwrap();
+        let mut scratch = Pane::new_local(101, 100, FloatRect::default());
+        scratch.terminal.cwd = Some(here.into());
+        let state = backend.state_mut();
+        state.scratch.panes.push(scratch);
+        crate::layout::tiling::append_tiled_window(&mut state.scratch, 101);
+        state.scratch.focused_pane = Some(101);
+        state.scratch_visible = true;
+        sync_tree_frame(&mut backend);
+
+        assert_eq!(listed_directories(&outbound), Vec::<String>::new());
+        let sidebar = &backend.state().sidebar;
+        assert_eq!(sidebar.tree_cwd.as_deref(), Some("/remote/repo"));
+        assert_eq!(sidebar.command_cwd.as_deref(), Some("/remote/repo"));
+
+        backend.state_mut().current_mut().remote_host = None;
+        sync_tree_frame(&mut backend);
+        let sidebar = &backend.state().sidebar;
+        assert_eq!(sidebar.tree_cwd.as_deref(), Some(here));
+        assert_eq!(sidebar.command_cwd.as_deref(), Some(here));
+    });
+}
+
 /// A remote link that drops and reconnects leaves the tree waiting on requests the dead transport
 /// never answered. Reconnecting must refetch it through the new client instead of leaving the tree
 /// loading until the user moves to another pane.

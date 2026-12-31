@@ -99,6 +99,12 @@ impl SessionServer {
                     });
                 summaries.push(protocol::AgentSummary {
                     session: self.session_name.clone(),
+                    background: runtime.reference.slot.as_ref().is_some_and(|slot| {
+                        pane.runtime
+                            .rows
+                            .iter()
+                            .any(|row| row.has_key(slot) && !row.active)
+                    }),
                     reference: runtime.reference,
                     agent: runtime.identity.id,
                     label: runtime.label,

@@ -773,6 +773,10 @@
           "minimum": 0,
           "type": "integer"
         },
+        "background": {
+          "description": "The program lists this conversation but does not show it in the pane.",
+          "type": "boolean"
+        },
         "blocker": {
           "anyOf": [
             {

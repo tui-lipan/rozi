@@ -911,6 +911,7 @@ the open picker shows a prompt.
 | `actions` | none | Extra key bindings; see [Actions](#actions). |
 | `tabs` | none | Pages under one title; see [Tabs](#tabs). |
 | `tab` | first tab | Tab to open on. |
+| `preview` | `false` | Request [previews](#previews) beside the list. |
 | `multi` | `false` | Allow [marking rows](#marking-rows). |
 | `report_query` | `false` | Report the search text as it changes; see [Search text](#search-text). |
 
@@ -957,6 +958,29 @@ An action writes an object and keeps the picker open, unless the action declared
 Lines that keep the picker open — actions, tab switches, and search text — are queued for the client. If the
 client stops reading and 64 are waiting, later ones are dropped. The final line — a selection, a
 cancellation, or a closing action — is never dropped and always arrives last.
+
+### Previews
+
+With `"preview":true` (`pick-preview`), `width` still sizes the list. When there is room on its
+right, rozi reports the first highlighted row and changes to the highlight, including those
+caused by row snapshots. It skips disabled rows and sends no requests while the preview is
+hidden. Rapid moves are combined. The latest highlight survives a full event queue.
+
+```json
+{"highlighted":"src/lib.rs","tab":"files"}
+```
+
+Only send a preview in response to `highlighted`. Older versions ignore the opening field but
+can interpret a preview reply as an empty row snapshot. Include `tab` only for a tabbed picker.
+
+```json
+{"preview":{"id":"src/lib.rs","kind":"diff","text":"@@ -1 +1 @@\n-mod old;\n+mod new;\n"},"tab":"files"}
+```
+
+`kind` defaults to `text`. For `diff`, send a unified diff. rozi expands tabs to four spaces,
+removes control characters except newlines and keeps up to 64 KiB of text. Answers for another
+row or tab are ignored. Send another answer for the same ID to update the preview. Scroll it
+with the wheel or with `Alt+Up` and `Alt+Down` unless an action uses the chord.
 
 ### Marking rows
 
@@ -1083,7 +1107,7 @@ snapshot without `query_seq`, it stays on the row it was on.
 
 `rozi pick` has a plain one-label-per-line mode and a JSON mode. In JSON mode, the first stdin line
 holds the picker fields and optional initial `rows`, which fill the tab the picker opens on; later
-lines are row snapshots:
+lines are row snapshots or preview replies:
 
 ```sh
 printf '%s\n' '{"title":"Branches","rows":[{"id":"main","label":"main"}]}' |

@@ -1652,6 +1652,7 @@ pub(crate) fn parse_cli_args(args: Vec<String>) -> std::result::Result<ParsedCli
                             tabs: Vec::new(),
                             tab: None,
                             report_query: false,
+                            preview: false,
                             multi: false,
                         },
                     )?,

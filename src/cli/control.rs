@@ -536,10 +536,12 @@ pub(crate) fn run_pick_cli(command: PickCli) -> Result<()> {
     let mut stdin = BufReader::new(std::io::stdin().lock());
     let mut opening_rows = None;
     let mut multi = false;
+    let mut preview = false;
     let (title, placeholder, empty, width, actions, tabs, tab, report_query) = if command.json {
         let first_line = read_socket_line(&mut stdin)?;
         let spec: serde_json::Value =
             serde_json::from_str(first_line.trim()).unwrap_or(serde_json::Value::Null);
+        preview = spec["preview"].as_bool() == Some(true);
         multi = spec["multi"].as_bool() == Some(true);
         let tabs: Vec<crate::control::pick::PickTab> = spec
             .get("tabs")
@@ -598,6 +600,7 @@ pub(crate) fn run_pick_cli(command: PickCli) -> Result<()> {
         tabs,
         tab,
         report_query,
+        preview,
         multi,
     });
     writeln!(stream, "{}", serde_json::to_string(&request).unwrap())?;
@@ -623,7 +626,10 @@ pub(crate) fn run_pick_cli(command: PickCli) -> Result<()> {
                 continue;
             };
             match classify_pick_stream_event(&value) {
-                PickStreamEvent::Action | PickStreamEvent::Tab | PickStreamEvent::Query => {
+                PickStreamEvent::Action
+                | PickStreamEvent::Tab
+                | PickStreamEvent::Query
+                | PickStreamEvent::Highlight => {
                     if json {
                         println!("{line}");
                         let _ = std::io::stdout().flush();
@@ -761,6 +767,7 @@ enum PickStreamEvent<'a> {
     Tab,
     /// The search text changed in a picker that reports it; the producer sends matching rows.
     Query,
+    Highlight,
     Selected(Option<&'a str>),
     Cancelled,
     Ignore,
@@ -775,6 +782,8 @@ fn classify_pick_stream_event(value: &serde_json::Value) -> PickStreamEvent<'_> 
         PickStreamEvent::Action
     } else if value.get("query").is_some() {
         PickStreamEvent::Query
+    } else if value["highlighted"].is_string() {
+        PickStreamEvent::Highlight
     } else if value["marked"].is_array() && value["selected"].is_null() {
         PickStreamEvent::Selected(None)
     } else if value.get("selected").is_none() && value.get("tab").is_some() {

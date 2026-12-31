@@ -81,6 +81,7 @@ pub enum ControlCapability {
     LinkedWorkspaces,
     PickCopy,
     PickMulti,
+    PickPreview,
     /// A pick action's prompt object honors `from_query`, starting from the picker's filter text. An
     /// older binary ignores the field and starts from `value`.
     PickPromptFromQuery,
@@ -158,7 +159,7 @@ pub enum ControlCapability {
 
 impl ControlCapability {
     /// Every control capability this binary has, in name order.
-    pub const ALL: [ControlCapability; 59] = [
+    pub const ALL: [ControlCapability; 60] = [
         ControlCapability::AgentAnswers,
         ControlCapability::AgentAskNoReply,
         ControlCapability::AgentAskNow,
@@ -192,6 +193,7 @@ impl ControlCapability {
         ControlCapability::PaneTransfer,
         ControlCapability::PickCopy,
         ControlCapability::PickMulti,
+        ControlCapability::PickPreview,
         ControlCapability::PickPromptFromQuery,
         ControlCapability::PickQueryEvents,
         ControlCapability::PortForwarding,
@@ -255,6 +257,7 @@ impl ControlCapability {
             ControlCapability::LinkedWorkspaces => "linked-workspaces",
             ControlCapability::PickCopy => "pick-copy",
             ControlCapability::PickMulti => "pick-multi",
+            ControlCapability::PickPreview => "pick-preview",
             ControlCapability::PickPromptFromQuery => "pick-prompt-from-query",
             ControlCapability::PickQueryEvents => "pick-query-events",
             ControlCapability::PortForwarding => "port-forwarding",

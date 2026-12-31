@@ -1413,6 +1413,8 @@ pub enum ControlCommand {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         report_query: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        preview: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         multi: bool,
     },
     /// Ask for one line of text in a modal prompt, with no picker behind it.
@@ -5113,6 +5115,7 @@ mod tests {
                 tabs: Vec::new(),
                 tab: None,
                 report_query: false,
+                preview: false,
                 multi: false,
             },
             source_pane: None,

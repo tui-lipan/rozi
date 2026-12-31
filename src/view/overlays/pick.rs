@@ -31,7 +31,7 @@ struct PickItem {
 /// entirely. The label is the thing being chosen between, so it is served first; the description
 /// takes what is left, loses its tail to an ellipsis, and is dropped outright when the remainder is
 /// too small to carry meaning.
-pub(super) fn fit_description(label: &str, description: &str, width: u16) -> String {
+pub(crate) fn fit_description(label: &str, description: &str, width: u16) -> String {
     let available = usize::from(width).saturating_sub(PICK_ROW_CHROME);
     let budget = available
         .saturating_sub(label.chars().count())
@@ -307,7 +307,67 @@ pub(crate) fn pick_overlay(ctx: &Context<AppRoot>) -> Element {
             Msg::PickTabSelected,
         ));
     }
+    if let Some(preview) = &pick.preview {
+        let Some(extra) = pick.preview_width(ctx.viewport().w) else {
+            return palette.render_with_preview(ctx, Some((0, Text::new("").into())));
+        };
+        let offset = preview.offset;
+        palette = palette.fallback_interceptor(ctx.link().key_handler(move |key| {
+            if key.mods != KeyMods::ALT {
+                return None;
+            }
+            match key.code {
+                KeyCode::Up => Some(Msg::PickPreviewScroll(offset.saturating_sub(1))),
+                KeyCode::Down => Some(Msg::PickPreviewScroll(offset.saturating_add(1))),
+                _ => None,
+            }
+        }));
+        return palette.render_with_preview(ctx, Some((extra, preview_panel(ctx, preview))));
+    }
     palette.render(ctx)
+}
+
+fn preview_panel(ctx: &Context<AppRoot>, preview: &crate::state::PickPreviewState) -> Element {
+    use crate::control::pick::PickPreviewKind;
+    use tui_lipan::{DiffView, DiffViewMode, ScrollEvent};
+
+    let theme = &ctx.state.theme;
+    let document = DocumentView::new("")
+        .focusable(false)
+        .tab_stop(false)
+        .wrap(true)
+        .style(fg_only(&theme.primary));
+    let Some(content) = &preview.content else {
+        return document.into();
+    };
+    // A single viewport owns scrolling in both modes and reports a clamped offset
+    // when the user reaches the end or the producer sends a shorter answer.
+    let scroll = match content.kind {
+        PickPreviewKind::Text => ScrollView::new().child(
+            document
+                .value(content.text.as_str())
+                .padding((0, 1))
+                .height(Length::Auto)
+                .scrollbar(false)
+                .scroll_wheel(false),
+        ),
+        PickPreviewKind::Diff => DiffView::from_patch(content.text.as_str())
+            .mode(DiffViewMode::Unified)
+            .document_view(document)
+            .diff_style(theme.diff)
+            .line_numbers(true)
+            .panels_border(false)
+            .into_scroll_view(),
+    };
+    scroll
+        .border(false)
+        .offset(preview.offset)
+        .scrollbar_config(modal_scrollbar_config(theme))
+        .on_scroll(
+            ctx.link()
+                .callback(|event: ScrollEvent| Msg::PickPreviewScroll(event.offset)),
+        )
+        .into()
 }
 
 fn pick_empty_text(pick: &crate::state::PickState) -> Option<&str> {
@@ -318,8 +378,7 @@ fn pick_empty_text(pick: &crate::state::PickState) -> Option<&str> {
     }
 }
 
-/// The text prompt an action raised. Rendered above the picker, which stays mounted underneath so
-/// cancelling returns to the list with its query and highlight intact.
+/// The text prompt an action raised. Dismissing it restores the picker.
 pub(crate) fn pick_prompt_overlay(ctx: &Context<AppRoot>) -> Element {
     let Some(prompt) = ctx
         .state

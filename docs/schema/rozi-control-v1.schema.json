@@ -4223,6 +4223,9 @@
                 "null"
               ]
             },
+            "preview": {
+              "type": "boolean"
+            },
             "report_query": {
               "description": "Report the filter text as `{\"query\":…,\"query_seq\":N}` each time it changes, so the\ncaller can send rows for it: the way past the row limit for a list too long to send\nwhole. A row snapshot that echoes an older `query_seq` is dropped.",
               "type": "boolean"
@@ -6775,6 +6778,9 @@
                 "string",
                 "null"
               ]
+            },
+            "preview": {
+              "type": "boolean"
             },
             "report_query": {
               "description": "Report the filter text as `{\"query\":…,\"query_seq\":N}` each time it changes, so the\ncaller can send rows for it: the way past the row limit for a list too long to send\nwhole. A row snapshot that echoes an older `query_seq` is dropped.",

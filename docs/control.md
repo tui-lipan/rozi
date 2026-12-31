@@ -398,6 +398,7 @@ to a UI or session:
     "pane-reveal",
     "pick-copy",
     "pick-multi",
+    "pick-preview",
     "pick-prompt-from-query",
     "pick-query-events",
     "prompt",
@@ -467,6 +468,9 @@ need it.
 clipboard on the machine showing the window.
 
 `pick-multi` means a [picker](#pickers) accepts `multi` and returns marked row IDs.
+
+`pick-preview` means a [picker](control-protocol.md#previews) can request a text or diff preview
+for the highlighted row. Older binaries ignore `preview` and `multi`.
 
 `pick-prompt-from-query` means a picker action's prompt honors `from_query`. An older binary
 ignores it and starts the prompt from `value`.
@@ -1338,7 +1342,7 @@ Selection exits `0`, cancellation exits `1`, and a lost connection exits `2`.
 
 Use `--json` for stable row IDs, descriptions, groups, disabled or active rows, custom actions,
 prompts, empty-list text, tabs, and live updates. The first input line is picker metadata and may
-contain initial rows. Each later line replaces the complete row set.
+contain initial rows. Each later line replaces the complete row set or answers a preview request.
 
 ```json
 {"title":"Branches","rows":[{"id":"main","label":"main","active":true},{"id":"old","label":"old","disabled":"protected"}]}
@@ -1362,6 +1366,10 @@ first shown:
 ```
 
 Selections and actions from a tabbed picker carry the tab: `{"selected":"main","tab":"branches"}`.
+
+Set `"preview":true` to show text or a unified diff beside the list. Answer each
+[`highlighted` event](control-protocol.md#previews) with content for that row. Scroll the preview
+with the mouse wheel or `Alt+Up` and `Alt+Down`.
 
 With `"multi":true`, press `Ctrl+T` to toggle a mark and move down. Press `Enter` to submit
 all marks on the current tab, even if the filter hides them.

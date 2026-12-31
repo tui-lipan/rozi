@@ -64,6 +64,12 @@ fn a_tabbed_picker_reports_actions_tab_switches_and_the_selection_in_order() {
     rozi::test_support::isolate_user_dirs();
     rozi::test_support::on_large_stack(|| {
         let mut backend = TestBackend::new(rozi::test_support::configured_app());
+        backend.set_viewport(tui_lipan::Rect {
+            x: 0,
+            y: 0,
+            w: 132,
+            h: 32,
+        });
         pump_until(&mut backend, None, |backend| {
             backend.state().control_socket_path.is_some()
         });
@@ -86,6 +92,7 @@ fn a_tabbed_picker_reports_actions_tab_switches_and_the_selection_in_order() {
             serde_json::json!({
                 "title": "Git",
                 "multi": true,
+                "preview": true,
                 "tabs": [{ "id": "branches", "label": "Branches" }, { "id": "tags" }],
                 "actions": [{ "id": "refresh", "key": "ctrl-r", "label": "refresh" }],
                 "rows": [{ "id": "main", "label": "main" }],
@@ -111,6 +118,35 @@ fn a_tabbed_picker_reports_actions_tab_switches_and_the_selection_in_order() {
         assert_eq!(pick.pages[1].label, "tags", "the label defaults to the id");
 
         backend.render();
+        backend.advance(Duration::from_millis(200));
+        writeln!(stdin, "{}", serde_json::json!({
+            "tab": "branches", "preview": {"id":"main","text":format!("alpha\tβ\u{1b}\r\n{}", "界".repeat(30000))}
+        })).unwrap();
+        pump_until(&mut backend, Some(&mut child), |backend| {
+            backend
+                .state()
+                .pick
+                .as_ref()
+                .unwrap()
+                .preview
+                .as_ref()
+                .unwrap()
+                .content
+                .is_some()
+        });
+        let content = backend
+            .state()
+            .pick
+            .as_ref()
+            .unwrap()
+            .preview
+            .as_ref()
+            .unwrap()
+            .content
+            .as_ref()
+            .unwrap();
+        assert!(content.text.starts_with("alpha    β\n界"));
+        assert!((65534..=65536).contains(&content.text.len()));
         backend
             .send_key(tui_lipan::KeyEvent::new(
                 tui_lipan::KeyCode::Char('t'),
@@ -147,6 +183,7 @@ fn a_tabbed_picker_reports_actions_tab_switches_and_the_selection_in_order() {
         assert_eq!(
             lines,
             vec![
+                serde_json::json!({ "highlighted": "main", "tab":"branches" }),
                 serde_json::json!({ "action": "refresh", "selected": "main", "marked": ["main"], "tab": "branches" }),
                 serde_json::json!({ "tab": "tags" }),
                 serde_json::json!({ "selected": "v1", "tab": "tags" }),

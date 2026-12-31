@@ -108,7 +108,7 @@ pub(in crate::view::overlays) use palette::{
     OverlayAction, OverlayItemRenderer, OverlayPalette, OverlayTabs, overlay_hints,
     overlay_interceptor, picker_description, picker_row, wrap_palette, wrap_palette_spotlit,
 };
-pub(in crate::view::overlays) use pick::fit_description;
+pub(crate) use pick::fit_description;
 pub(in crate::view::overlays) use profiles::render_ephemeral_session_item;
 pub(in crate::view::overlays) use prompts::{
     PromptCaption, PromptChrome, action_palette, prompt_caption_accent, prompt_detail_row,

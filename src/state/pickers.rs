@@ -1686,13 +1686,22 @@ pub struct PickState {
     pub standalone: bool,
     /// The caller asked for the filter text, to send rows that match it.
     pub report_query: bool,
+    pub preview: Option<PickPreviewState>,
     pub multi: bool,
     pub reply: PickReply,
 }
 
+#[derive(Default)]
+pub struct PickPreviewState {
+    pub target: Option<(usize, String)>,
+    pub revision: u64,
+    pub content: Option<crate::control::pick::PickPreview>,
+    pub offset: usize,
+}
+
 /// Reply lines a picker may queue while the stream's writer waits on a slow reader. Actions and
 /// tab switches report without closing, so a burst of them has to fit. Past this the newest
-/// non-terminal line is dropped; the terminal line never is, see [`PickReply`].
+/// ordinary event is dropped. Highlights and the terminal line have their own slots, see [`PickReply`].
 pub const PICK_REPLY_BACKLOG: usize = 64;
 
 /// Most tabs one picker keeps. A strip past this is unusable anyway, and tabs are held on the UI
@@ -1721,12 +1730,14 @@ pub fn usable_pick_tabs(tabs: &[PickTab]) -> Vec<&PickTab> {
 #[derive(Clone)]
 pub struct PickReply {
     events: std::sync::mpsc::SyncSender<String>,
+    overflow: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     terminal: std::sync::mpsc::SyncSender<String>,
 }
 
 /// The stream side of a [`PickReply`], yielding lines in the order they were sent.
 pub struct PickReplyReceiver {
     events: std::sync::mpsc::Receiver<String>,
+    overflow: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     terminal: std::sync::mpsc::Receiver<String>,
 }
 
@@ -1734,10 +1745,16 @@ impl PickReply {
     pub fn channel() -> (Self, PickReplyReceiver) {
         let (events, events_rx) = std::sync::mpsc::sync_channel(PICK_REPLY_BACKLOG);
         let (terminal, terminal_rx) = std::sync::mpsc::sync_channel(1);
+        let overflow = std::sync::Arc::default();
         (
-            Self { events, terminal },
+            Self {
+                events,
+                terminal,
+                overflow: std::sync::Arc::clone(&overflow),
+            },
             PickReplyReceiver {
                 events: events_rx,
+                overflow,
                 terminal: terminal_rx,
             },
         )
@@ -1745,7 +1762,24 @@ impl PickReply {
 
     /// Report something that leaves the picker open. Dropped if the queue is full.
     pub fn event(&self, payload: &serde_json::Value) {
-        let _ = self.events.try_send(format!("{payload}\n"));
+        let line = format!("{payload}\n");
+        let mut pending = self.overflow.lock().unwrap();
+        // Keep the latest highlight behind earlier events. A full queue guarantees a wakeup.
+        let highlight = payload.get("highlighted").is_some();
+        if !highlight
+            && let Some(waiting) = pending.take()
+            && let Err(std::sync::mpsc::TrySendError::Full(waiting)) = self.events.try_send(waiting)
+        {
+            *pending = Some(waiting);
+            return;
+        }
+        let sent = self.events.try_send(line);
+        if highlight {
+            *pending = match sent {
+                Err(std::sync::mpsc::TrySendError::Full(line)) => Some(line),
+                _ => None,
+            };
+        }
     }
 
     /// Report how the picker ended. Consumes the reply: nothing can follow a terminal line.
@@ -1759,17 +1793,18 @@ impl PickReplyReceiver {
     /// The next line, blocking. Events drain first; the terminal line follows once the picker has
     /// dropped its [`PickReply`], which is after every event it sent. `None` once both are done.
     pub fn recv(&self) -> Option<String> {
-        self.events
-            .recv()
-            .ok()
+        self.try_recv()
+            .or_else(|| self.events.recv().ok())
             .or_else(|| self.terminal.recv().ok())
     }
 
     /// The next line already sent, without blocking, in the same order as [`Self::recv`].
     pub fn try_recv(&self) -> Option<String> {
+        let mut pending = self.overflow.lock().unwrap();
         self.events
             .try_recv()
             .ok()
+            .or_else(|| pending.take())
             .or_else(|| self.terminal.try_recv().ok())
     }
 }
@@ -1809,6 +1844,12 @@ impl PickState {
 
     pub fn page_mut(&mut self) -> &mut PickPage {
         &mut self.pages[self.active]
+    }
+
+    /// The list keeps its requested width. Leave room for a divider and readable text.
+    pub fn preview_width(&self, columns: u16) -> Option<u16> {
+        let room = columns.saturating_sub(self.width + 2);
+        (self.preview.is_some() && self.prompt.is_none() && room >= 32).then_some(room.min(100))
     }
 
     /// Whether the caller declared tabs, which is what shows the strip. A single declared tab

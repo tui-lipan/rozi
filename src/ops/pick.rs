@@ -30,6 +30,7 @@ pub(crate) struct PickOpen {
     pub tabs: Vec<PickTab>,
     pub tab: Option<String>,
     pub report_query: bool,
+    pub preview: bool,
     pub multi: bool,
     pub extension: Option<crate::control::ExtensionProvenance>,
 }
@@ -73,6 +74,7 @@ pub(crate) fn open_pick_stream(
         tabs,
         tab,
         report_query,
+        preview,
         multi,
         extension,
     } = open;
@@ -125,6 +127,7 @@ pub(crate) fn open_pick_stream(
         active,
         standalone: false,
         report_query,
+        preview: preview.then(Default::default),
         multi,
         reply: sender,
     });
@@ -168,6 +171,7 @@ pub(crate) fn open_prompt_stream(
         tabs: Vec::new(),
         tab: None,
         report_query: false,
+        preview: false,
         multi: false,
         extension,
     };
@@ -273,7 +277,7 @@ pub(crate) fn rows_reported(
             pick.pending_action = None;
         }
     }
-    Update::full()
+    refresh(ctx)
 }
 
 /// Show another page, and tell the caller so it can fill a tab only once someone looks at it.
@@ -295,7 +299,92 @@ pub(crate) fn tab_selected(ctx: &mut Context<AppRoot>, index: usize) -> Update {
         pick.reply.event(&payload);
     }
     request_pick_focus(ctx);
-    Update::full()
+    refresh(ctx)
+}
+
+/// Clear the previous row immediately. Only the last change in a burst asks for content.
+fn refresh(ctx: &mut Context<AppRoot>) -> Update {
+    Update::full().merge(sync_preview(ctx))
+}
+
+pub(crate) fn sync_preview(ctx: &mut Context<AppRoot>) -> Update {
+    let width = ctx.viewport().w;
+    let Some(pick) = ctx
+        .state
+        .pick
+        .as_mut()
+        .filter(|pick| pick.preview.is_some())
+    else {
+        return Update::none();
+    };
+    let target = pick
+        .preview_width(width)
+        .and_then(|_| visible_selected_row(pick))
+        .filter(|row| row.disabled.is_none())
+        .map(|row| (pick.active, row_id(row).to_owned()));
+    let preview = pick.preview.as_mut().unwrap();
+    if preview.target == target {
+        return Update::none();
+    }
+    preview.target = target;
+    preview.revision += 1;
+    preview.content = None;
+    preview.offset = 0;
+    if preview.target.is_none() {
+        return Update::full();
+    }
+    let id = pick.id;
+    let revision = preview.revision;
+    Update::full_with_command(
+        ctx.link()
+            .command_after(std::time::Duration::from_millis(80), move |link| {
+                link.send(crate::Msg::PickPreviewDue(id, revision))
+            }),
+    )
+}
+
+pub(crate) fn preview_due(ctx: &mut Context<AppRoot>, id: u64, revision: u64) -> Update {
+    if let Some(pick) = ctx.state.pick.as_ref().filter(|p| p.id == id)
+        && let Some(preview) = &pick.preview
+        && preview.revision == revision
+        && let Some((_, row)) = &preview.target
+    {
+        pick.reply
+            .event(&with_tab(pick, serde_json::json!({"highlighted":row})));
+    }
+    Update::none()
+}
+
+pub(crate) fn preview_reported(
+    ctx: &mut Context<AppRoot>,
+    id: u64,
+    tab: Option<String>,
+    content: crate::control::pick::PickPreview,
+) -> Update {
+    if let Some(pick) = ctx
+        .state
+        .pick
+        .as_mut()
+        .filter(|p| p.id == id && p.page().tab == tab)
+        && let Some(preview) = &mut pick.preview
+        && let Some((_, row)) = &preview.target
+        && *row == content.id
+    {
+        preview.content = Some(content);
+        return Update::full();
+    }
+    Update::none()
+}
+
+pub(crate) fn scroll_preview(ctx: &mut Context<AppRoot>, offset: usize) -> Update {
+    if let Some(preview) = ctx.state.pick.as_mut().and_then(|p| p.preview.as_mut())
+        && preview.content.is_some()
+        && preview.offset != offset
+    {
+        preview.offset = offset;
+        return Update::full();
+    }
+    Update::none()
 }
 
 /// What a row reports as `selected`: its id, or its label when it has none.
@@ -387,8 +476,8 @@ pub(crate) fn query_changed(ctx: &mut Context<AppRoot>, query: String) -> Update
     pick.page_mut().query = query;
     let is_empty = pick.page().query.trim().is_empty();
     let disarmed = pick.pending_action.take().is_some();
-    if was_empty != is_empty || disarmed || searching || pick.multi {
-        Update::full()
+    if was_empty != is_empty || disarmed || searching || pick.multi || pick.preview.is_some() {
+        refresh(ctx)
     } else {
         Update::none()
     }
@@ -401,9 +490,9 @@ pub(crate) fn pick_select(ctx: &mut Context<AppRoot>, index: usize) -> Update {
         page.selected = index;
         // Moving off the armed row disarms it, so a confirmation can never land on a row the user
         // has since navigated to.
-        if moved && (pick.multi || pick.pending_action.is_some()) {
+        if moved && (pick.multi || pick.preview.is_some() || pick.pending_action.is_some()) {
             pick.pending_action = None;
-            return Update::full();
+            return refresh(ctx);
         }
     }
     Update::none()
@@ -434,7 +523,7 @@ pub(crate) fn toggle_mark(ctx: &mut Context<AppRoot>, next: Option<usize>) -> Up
     if let Some(index) = next {
         pick.page_mut().selected = index;
     }
-    Update::full()
+    refresh(ctx)
 }
 
 fn selection(pick: &PickState, row: Option<&PickRow>) -> serde_json::Value {
@@ -524,7 +613,7 @@ pub(crate) fn invoke_action(ctx: &mut Context<AppRoot>, index: usize) -> Update 
         }
         ctx.state.commands_dirty = true;
         request_pick_prompt_focus(ctx);
-        return Update::full();
+        return refresh(ctx);
     }
 
     report_action(ctx, index, None)
@@ -578,7 +667,7 @@ pub(crate) fn prompt_cancel(ctx: &mut Context<AppRoot>) -> Update {
     }
     ctx.state.commands_dirty = true;
     request_pick_focus(ctx);
-    Update::full()
+    refresh(ctx)
 }
 
 /// Write one action line, and close the picker when the action asked to be terminal.
@@ -638,7 +727,7 @@ fn report_action(ctx: &mut Context<AppRoot>, index: usize, input: Option<String>
             }
         };
     }
-    Update::full()
+    refresh(ctx)
 }
 
 fn visible_selected_row(pick: &crate::state::PickState) -> Option<&crate::control::pick::PickRow> {
@@ -652,6 +741,7 @@ fn visible_selected_row(pick: &crate::state::PickState) -> Option<&crate::contro
         .as_deref()
         .or(row.description.as_deref())
         .unwrap_or("");
+    let description = crate::view::fit_description(&row.label, description, pick.width);
     let items = [SearchItem::new(row.label.as_str(), ())
         .description(ItemDescription::new().right(description))];
     (!tui_lipan::rank_search_palette_indices_with_mode(
@@ -696,6 +786,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    preview: false,
                     multi: false,
                     sender: tx,
                     ack: ack_tx,
@@ -753,6 +844,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    preview: false,
                     multi: false,
                     sender: tx,
                     ack: ack_tx,
@@ -794,6 +886,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    preview: false,
                     multi: false,
                     sender: tx,
                     ack: ack_tx,
@@ -845,6 +938,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    preview: false,
                     multi: false,
                     sender: tx,
                     ack: ack_tx,
@@ -879,6 +973,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    preview: false,
                     multi: false,
                     sender: tx1,
                     ack: ack_tx1,
@@ -901,6 +996,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    preview: false,
                     multi: false,
                     sender: tx2,
                     ack: ack_tx2,
@@ -932,6 +1028,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    preview: false,
                     multi: false,
                     sender: tx,
                     ack: ack_tx,
@@ -981,6 +1078,7 @@ mod tests {
                 tabs: Vec::new(),
                 tab: None,
                 report_query: false,
+                preview: false,
                 multi: false,
                 sender: tx,
                 ack: ack_tx,
@@ -1336,6 +1434,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    preview: false,
                     multi: false,
                     sender: tx,
                     ack: ack_tx,
@@ -1442,6 +1541,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    preview: false,
                     multi: false,
                     sender: tx,
                     ack: ack_tx,
@@ -1500,6 +1600,7 @@ mod tests {
                     tabs: Vec::new(),
                     tab: None,
                     report_query: false,
+                    preview: false,
                     multi: false,
                     sender: tx,
                     ack: ack_tx,
@@ -1527,6 +1628,7 @@ mod tests {
             backend
                 .dispatch(crate::Msg::PickStreamOpen {
                     report_query: false,
+                    preview: false,
                     multi: false,
                     id: 7,
                     width: None,
@@ -1600,6 +1702,7 @@ mod tests {
                 tabs,
                 tab: tab.map(str::to_string),
                 report_query,
+                preview: false,
                 multi: false,
                 extension: None,
                 sender: tx,
@@ -2062,6 +2165,92 @@ mod tests {
             assert!(!rx.try_recv().unwrap().contains("copied"));
             assert_eq!(&*text.borrow(), "b\néa");
         });
+    }
+
+    #[test]
+    fn only_the_last_visible_highlight_requests_a_preview() {
+        with_backend(|ui| {
+            let rx = open_reporting(
+                ui,
+                vec![tab("a", None), tab("b", None)],
+                None,
+                vec![action("new", "ctrl-n", Some("Name"), false)],
+                true,
+            );
+            ui.set_viewport(tui_lipan::Rect {
+                x: 0,
+                y: 0,
+                w: 130,
+                h: 30,
+            });
+            ui.state_mut().pick.as_mut().unwrap().preview = Some(Default::default());
+            report(ui, Some("a"), &["xa", "xb", "xc"]);
+            report(ui, Some("b"), &["xc"]);
+            let settle = |ui: &mut TestBackend<crate::AppRoot>| {
+                ui.render();
+                ui.advance(std::time::Duration::from_millis(250));
+                ui.pump().unwrap();
+                drain(&rx)
+            };
+            assert_eq!(settle(ui), [r#"{"highlighted":"xa","tab":"a"}"#]);
+            press(ui, tui_lipan::KeyCode::Down);
+            press(ui, tui_lipan::KeyCode::Down);
+            assert_eq!(settle(ui), [r#"{"highlighted":"xc","tab":"a"}"#]);
+            press(ui, tui_lipan::KeyCode::Char('x'));
+            ui.dispatch(crate::Msg::PickRowsReported {
+                id: 1,
+                tab: Some("a".into()),
+                rows: vec![row("xd"), row("xc")],
+                query_seq: Some(1),
+            })
+            .unwrap();
+            assert_eq!(
+                settle(ui).last().unwrap(),
+                r#"{"highlighted":"xd","tab":"a"}"#
+            );
+            report(ui, Some("a"), &["xc"]);
+            ui.dispatch(crate::Msg::PickActionKey(0)).unwrap();
+            assert!(settle(ui).is_empty());
+            ui.dispatch(crate::Msg::PickPromptCancel).unwrap();
+            assert_eq!(settle(ui), [r#"{"highlighted":"xc","tab":"a"}"#]);
+            ui.dispatch(crate::Msg::PickTabSelected(1)).unwrap();
+            assert_eq!(
+                settle(ui),
+                [r#"{"tab":"b"}"#, r#"{"highlighted":"xc","tab":"b"}"#]
+            );
+            ui.dispatch(crate::Msg::PickPreviewReported {
+                id: 1,
+                tab: Some("a".into()),
+                preview: serde_json::from_str(r#"{"id":"xc","text":"old"}"#).unwrap(),
+            })
+            .unwrap();
+            assert!(
+                ui.state()
+                    .pick
+                    .as_ref()
+                    .unwrap()
+                    .preview
+                    .as_ref()
+                    .unwrap()
+                    .content
+                    .is_none()
+            );
+        });
+    }
+
+    #[test]
+    fn a_full_queue_retains_the_latest_highlight_before_the_terminal_reply() {
+        let (tx, rx) = crate::state::PickReply::channel();
+        for n in 0..crate::state::PICK_REPLY_BACKLOG {
+            tx.event(&serde_json::json!({"query_seq":n}));
+        }
+        tx.event(&serde_json::json!({"highlighted":"old"}));
+        tx.event(&serde_json::json!({"highlighted":"new"}));
+        tx.finish(&serde_json::json!({"cancelled":true}));
+        let lines: Vec<_> = std::iter::from_fn(|| rx.recv()).collect();
+        assert_eq!(lines.len(), crate::state::PICK_REPLY_BACKLOG + 2);
+        assert_eq!(lines[lines.len() - 2].trim(), r#"{"highlighted":"new"}"#);
+        assert_eq!(lines.last().unwrap().trim(), r#"{"cancelled":true}"#);
     }
 
     /// Drain everything the picker sent, in order.

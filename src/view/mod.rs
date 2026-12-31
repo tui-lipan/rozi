@@ -8,6 +8,7 @@ pub(crate) mod keys_display;
 mod minimized_tray;
 mod overlays;
 pub(crate) use context_menu::capitalized;
+pub(crate) use overlays::fit_description;
 mod minimap;
 pub(crate) use overlays::{GIT_DIFF_CONTENT, PANE_PREVIEW_KEYS};
 pub(crate) mod pairing_code;
@@ -666,7 +667,6 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     {
         root = root.child(pick_overlay(ctx));
     }
-    // Above the picker, which stays mounted underneath so cancelling returns to its list.
     if ctx
         .state
         .pick

@@ -25,6 +25,7 @@ fn pick_backend(w: u16, h: u16) -> (TestBackend<AppRoot>, rozi::state::PickReply
             tabs: Vec::new(),
             tab: None,
             report_query: false,
+            preview: false,
             multi: false,
             sender: tx,
             ack: ack_tx,
@@ -169,6 +170,7 @@ fn an_empty_collection_shows_producer_copy_and_a_filter_miss_says_no_matches() {
                 tabs: Vec::new(),
                 tab: None,
                 report_query: false,
+                preview: false,
                 multi: false,
                 sender: tx,
                 ack: ack_tx,
@@ -214,6 +216,7 @@ fn a_masked_prompt_hides_its_seed_value() {
         backend
             .dispatch(rozi::Msg::PickStreamOpen {
                 report_query: false,
+                preview: false,
                 multi: false,
                 width: None,
                 actions: vec![rozi::control::pick::PickAction {
@@ -352,6 +355,7 @@ fn a_long_description_never_costs_a_row_its_label() {
                 tabs: Vec::new(),
                 tab: None,
                 report_query: false,
+                preview: false,
                 multi: false,
                 sender: tx,
                 ack: ack_tx,
@@ -430,6 +434,7 @@ fn tabbed_pick_backend(w: u16, h: u16) -> (TestBackend<AppRoot>, rozi::state::Pi
     backend
         .dispatch(rozi::Msg::PickStreamOpen {
             report_query: false,
+            preview: false,
             multi: false,
             id: 1,
             title: Some("Git".into()),
@@ -580,4 +585,98 @@ fn marks_follow_the_visible_order_and_submit_on_a_disabled_row_or_no_matches() {
             );
         });
     }
+}
+
+#[test]
+fn preview_scroll_resize_and_stale_answers_leave_the_filter_and_highlight_intact() {
+    rozi::test_support::on_large_stack(|| {
+        let (mut ui, rx) = pick_backend(75, 30);
+        ui.state_mut().pick.as_mut().unwrap().preview = Some(Default::default());
+        type_query(&mut ui, "feat");
+        rendered_lines(&mut ui);
+        assert!(rx.try_recv().is_none());
+        ui.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 130,
+            h: 30,
+        });
+        let frame = rendered_lines(&mut ui);
+        assert!(
+            frame.contains("feat/x") && !frame.contains("origin/pr-12"),
+            "{frame}"
+        );
+        ui.pump().unwrap();
+        assert_eq!(rx.try_recv().unwrap().trim(), r#"{"highlighted":"feat/x"}"#);
+        let answer = |ui: &mut TestBackend<AppRoot>, id: &str, text: &str| {
+            ui.dispatch(rozi::Msg::PickPreviewReported {
+                id: 1,
+                tab: None,
+                preview: serde_json::from_value(serde_json::json!({"id":id,"text":text})).unwrap(),
+            })
+            .unwrap();
+            rendered_lines(ui)
+        };
+        assert!(!answer(&mut ui, "main", "stale").contains("stale"));
+        assert!(answer(&mut ui, "feat/x", "first answer").contains("first answer"));
+        let frame = answer(
+            &mut ui,
+            "feat/x",
+            &format!("top line\n{}", "next line\n".repeat(60)),
+        );
+        assert!(frame.contains("top line"), "{frame}");
+        ui.send_key(KeyEvent::new(KeyCode::Down, KeyMods::ALT))
+            .unwrap();
+        let frame = rendered_lines(&mut ui);
+        assert!(
+            !frame.contains("top line") && frame.contains("next line"),
+            "{frame}"
+        );
+        ui.send_mouse(tui_lipan::MouseEvent {
+            x: 90,
+            y: 12,
+            kind: tui_lipan::core::event::MouseKind::ScrollDown,
+            mods: KeyMods::NONE,
+        })
+        .unwrap();
+        ui.pump().unwrap();
+        assert!(
+            ui.state()
+                .pick
+                .as_ref()
+                .unwrap()
+                .preview
+                .as_ref()
+                .unwrap()
+                .offset
+                > 1
+        );
+        let frame = answer(&mut ui, "feat/x", "shorter");
+        assert!(frame.contains("shorter"), "{frame}");
+        ui.pump().unwrap();
+        assert_eq!(
+            ui.state()
+                .pick
+                .as_ref()
+                .unwrap()
+                .preview
+                .as_ref()
+                .unwrap()
+                .offset,
+            0
+        );
+        ui.set_viewport(Rect {
+            x: 0,
+            y: 0,
+            w: 72,
+            h: 30,
+        });
+        let frame = rendered_lines(&mut ui);
+        assert!(
+            frame.contains("feat/x") && !frame.contains("shorter"),
+            "{frame}"
+        );
+        press(&mut ui, KeyCode::Enter);
+        assert_eq!(rx.try_recv().unwrap().trim(), r#"{"selected":"feat/x"}"#);
+    });
 }

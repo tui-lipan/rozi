@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
-use crate::config::{Config, ServiceConfig, UserCommandAction};
+use crate::config::{Config, ServiceConfig, SidebarTab, UserCommandAction};
 use crate::control::ExtensionProvenance;
 
 pub const GENERATION_ENV: &str = "ROZI_EXTENSION_GENERATION";
@@ -101,7 +101,11 @@ fn inject_generation_env(config: &mut Config, generations: &HashMap<String, Stri
         .extension_segments
         .iter_mut()
         .map(|segment| &mut segment.env);
-    for env in commands.chain(segments) {
+    let tabs = config.sidebar.tabs.iter_mut().filter_map(|tab| match tab {
+        SidebarTab::Launcher { env, .. } | SidebarTab::Command { env, .. } => Some(env),
+        _ => None,
+    });
+    for env in commands.chain(segments).chain(tabs) {
         let Some(id) = extension_id_from_pairs(env) else {
             continue;
         };

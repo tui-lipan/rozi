@@ -4222,6 +4222,97 @@ command = 'test -d "$ROZI_EXTENSION_STATE_DIR" && echo "$ROZI_EXTENSION $ROZI_EX
         });
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn extension_sidebar_tabs_can_call_the_current_client() {
+        crate::test_support::on_large_stack(|| {
+            let temp = tempfile::tempdir().unwrap();
+            let mut loaded = load_config_from_text_with_extensions(
+                "",
+                Path::new("config.toml"),
+                scan_with(
+                    temp.path(),
+                    r#"[extension]
+id = "tools"
+api = 1
+[[sidebar_tabs]]
+name = "list"
+label = "List"
+command = 'echo "$ROZI_EXTENSION_GENERATION $ROZI_SOCKET $ROZI_BIN $ROZI_SESSION_NAME"'
+[[sidebar_tabs]]
+name = "start"
+label = "Start"
+entries = [{ label = "One", run = "true" }]
+"#,
+                ),
+                Vec::new(),
+            );
+            assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+            let (generations, _) =
+                crate::config::reconcile_generations(None, &mut loaded.config, &Default::default());
+            let generation = &generations["tools"];
+            let tabs: Vec<_> = loaded
+                .config
+                .sidebar
+                .tabs
+                .iter()
+                .filter(|tab| tab.id().as_str().starts_with("tools."))
+                .cloned()
+                .collect();
+            assert_eq!(tabs.len(), 2);
+            // Rows and launcher entries start their command with the tab's own environment.
+            for tab in &tabs {
+                assert!(
+                    tab.env().contains(&(
+                        crate::config::GENERATION_ENV.to_string(),
+                        generation.clone()
+                    )),
+                    "{}",
+                    tab.id().as_str()
+                );
+            }
+
+            let mut backend = tui_lipan::TestBackend::new(crate::AppRoot::default());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            while backend.state().command_link.is_none() {
+                backend.pump().unwrap();
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            let id = tabs[0].id();
+            let socket = temp.path().join("client.sock");
+            let binary = crate::platform::paths::current_binary().unwrap();
+            let state = backend.state_mut();
+            state.control_socket_path = Some(socket.clone());
+            state.current_mut().session_name = Some("active".into());
+            state.config.sidebar.tabs = tabs;
+            state.sidebar.shown = [true, false];
+            state.sidebar.panels[0].tabs = vec![id.clone()];
+            state.sidebar.panels[0].active_tab = Some(id.clone());
+            let epoch = state.sidebar.command_epoch;
+            backend
+                .dispatch(crate::Msg::SidebarCommandPoll {
+                    epoch,
+                    tab_id: id.clone(),
+                })
+                .unwrap();
+            while !backend.state().sidebar.command_output.contains_key(&id) {
+                backend.pump().unwrap();
+                assert!(std::time::Instant::now() < deadline, "missing tab output");
+                std::thread::yield_now();
+            }
+            assert_eq!(
+                backend.state().sidebar.command_output[&id].rows[0].raw,
+                format!(
+                    "{generation} {} {} active",
+                    socket.display(),
+                    binary.display()
+                )
+            );
+            backend.state_mut().sidebar.hide_all();
+        });
+    }
+
     #[test]
     fn user_context_menus_come_first_and_hide_extension_ones() {
         let temp = tempfile::tempdir().unwrap();

@@ -62,12 +62,7 @@ pub(super) fn poll_command(
                 .find(|segment| &segment.id == id)
                 .expect("configured extension segment");
             let mut env = segment.env.clone();
-            if let Some(path) = ctx.state.control_socket_path.as_deref() {
-                env.push(("ROZI_SOCKET".to_string(), path.display().to_string()));
-            }
-            if let Some(path) = crate::platform::paths::current_binary() {
-                env.push(("ROZI_BIN".to_string(), path.display().to_string()));
-            }
+            env.extend(crate::ops::user_command::client_endpoint_env(&ctx.state));
             (segment.command.clone(), env)
         }
     };

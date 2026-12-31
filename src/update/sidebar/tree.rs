@@ -250,7 +250,12 @@ fn wire_change_to_widget(
     // Both tabs share this scan. Absolute paths let FileTree ignore changes outside
     // a narrower Files root instead of interpreting them relative to that root.
     let path = format!("{}/{}", root.trim_end_matches('/'), change.path);
-    FileTreeChange::new(path, wire_state_to_status(change.state)).staged(change.staged)
+    let entry = FileTreeChange::new(path, wire_state_to_status(change.state)).staged(change.staged);
+    if change.path.ends_with('/') {
+        entry.kind(tui_lipan::FileKind::Directory)
+    } else {
+        entry
+    }
 }
 
 fn wire_state_to_change(state: crate::session::protocol::WireChangeState) -> GitChangeState {

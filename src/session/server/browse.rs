@@ -81,7 +81,17 @@ pub(crate) fn list_directory(path: &str, show_hidden: bool) -> (Vec<WireDirEntry
 /// Scan `root` for changed paths, for the tree's `Changes` projection.
 pub(crate) fn list_changes(root: &str) -> (Vec<WireChange>, Option<String>) {
     let dir = Path::new(root);
-    let output = match run_git(dir, &["status", "--porcelain=v1", "-z", "--no-renames"]) {
+    // Match FileTree's local scan. A new directory counts once against the wire limit.
+    let output = match run_git(
+        dir,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=normal",
+        ],
+    ) {
         Ok(output) => output,
         Err(err) => return (Vec::new(), Some(err)),
     };
@@ -387,6 +397,9 @@ mod tests {
         std::fs::write(dir.path().join("added"), "added\n").unwrap();
         git(&["add", "added"]);
         std::fs::write(dir.path().join("untracked"), "new\n").unwrap();
+        git(&["config", "status.showUntrackedFiles", "all"]);
+        std::fs::create_dir(dir.path().join("folder")).unwrap();
+        std::fs::write(dir.path().join("folder/new"), "new\n").unwrap();
         std::fs::write(dir.path().join("ignored"), "ignored\n").unwrap();
         std::fs::create_dir(dir.path().join("tools/__pycache__")).unwrap();
         std::fs::write(dir.path().join("tools/__pycache__/check.pyc"), "cache\n").unwrap();
@@ -419,6 +432,7 @@ mod tests {
             ("deleted", WireChangeState::Deleted, false),
             ("added", WireChangeState::Added, true),
             ("untracked", WireChangeState::Untracked, true),
+            ("folder/", WireChangeState::Untracked, true),
             ("conflict", WireChangeState::Conflicted, true),
         ] {
             assert!(

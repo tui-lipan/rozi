@@ -2769,6 +2769,30 @@ fn remote_changes_follow_the_repository_even_when_only_the_root_changes() {
 }
 
 #[test]
+fn remote_untracked_directory_is_a_directory_in_the_git_tree() {
+    use crate::session::protocol::{WireChange, WireChangeState};
+    crate::test_support::on_large_stack(|| {
+        let (mut backend, _outbound) = remote_tree_showing("loaded.rs");
+        backend
+            .dispatch(crate::Msg::SessionChangeListing {
+                epoch: backend.state().runtime_epoch,
+                root: "/remote/repo".into(),
+                changes: vec![WireChange {
+                    path: "folder/".into(),
+                    state: WireChangeState::Untracked,
+                    staged: true,
+                }],
+                error: None,
+            })
+            .unwrap();
+        assert_eq!(
+            backend.state().sidebar.tree_changes[0].kind,
+            Some(tui_lipan::FileKind::Directory)
+        );
+    });
+}
+
+#[test]
 fn sidebar_roots_follow_the_scratchpad_only_for_local_sessions() {
     crate::test_support::on_large_stack(|| {
         let (mut backend, outbound) = remote_tree_showing("loaded.rs");

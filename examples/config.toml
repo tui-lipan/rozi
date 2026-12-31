@@ -206,8 +206,8 @@
 # sides; arrays are [vertical, horizontal] or [top, right, bottom, left]. Each side is
 # clamped to 8, and every cell costs usable terminal space.
 #padding = 0
-# End caps for the filled bar/integrated titlebars: padded, half (block caps), round or arrow
-# (powerline caps, which need a Nerd Font).
+# End caps for the filled bar/integrated titlebars include padded, half (block caps),
+# slant, trapezoid, round and arrow. Round and arrow need a Nerd Font.
 #title_style = "padded"
 # End caps for workbar badges - the title chip and the PREFIX/RESIZE/COPY chips.
 # Same values as title_style except "half".

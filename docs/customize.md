@@ -171,14 +171,15 @@ float_border_style = "double"
 
 `titlebar` sets where each pane's title goes: `bar` puts it on its own row above the frame,
 `border` and `integrated` draw it into the top border, and `inset` puts it on the first row inside
-the frame. `title_style` shapes the title's ends: `padded`, `half`, `round`, or `arrow`. `round` and
-`arrow` use [Nerd Font](https://www.nerdfonts.com/) glyphs, which rozi uses by default. Set
+the frame. For `title_style`, choose `padded`, `half`, `slant`, `trapezoid`, `round`, or `arrow` to shape
+the title's ends. `round` and `arrow` use [Nerd Font](https://www.nerdfonts.com/) glyphs. Set
 `show_titles = false` to hide titles and keep your chosen layout for later.
 
 With desktop pane effects and **Separate** borders, **Bar** leaves a small gap above the frame
 by default. Turn off **Detached bar** in **Settings → Desktop → Window** to join the bar to the
 frame. Either way, **Bar** uses one extra row. Choose **Integrated** for a joined title that
-shares the top border row. Dashed borders and theme gradients keep their terminal spacing.
+shares the top border row. This works with solid and dashed borders. Borders with a theme
+gradient keep their terminal spacing.
 
 ```toml
 [pane]

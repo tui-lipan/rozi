@@ -1342,14 +1342,18 @@ mod tests {
     fn desktop_pane_effects_keep_tiles_flat_and_choose_frames_per_pane() {
         use crate::config::{DesktopEffects, DesktopPaneEffects::*, InputFrontend};
         use crate::pane::chrome::PaneTitlebarMode::{Bar, Integrated};
+        use crate::state::PaneBorderStyle::{HeavyTripleDashed, Rounded};
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();
-            for (effects, mode, title, native_float) in [
-                (DesktopEffects::Full, All, Bar, true),
-                (DesktopEffects::Full, Floating, Bar, true),
-                (DesktopEffects::Full, Off, Bar, false),
-                (DesktopEffects::Plain, All, Bar, false),
-                (DesktopEffects::Full, All, Integrated, true),
+            for (effects, mode, title, border, native_float) in [
+                (DesktopEffects::Full, All, Bar, Rounded, true),
+                (DesktopEffects::Full, Floating, Bar, Rounded, true),
+                (DesktopEffects::Full, Off, Bar, Rounded, false),
+                (DesktopEffects::Plain, All, Bar, Rounded, false),
+                (DesktopEffects::Full, All, Integrated, Rounded, true),
+                (DesktopEffects::Full, All, Bar, HeavyTripleDashed, true),
+                (DesktopEffects::Full, Off, Bar, HeavyTripleDashed, false),
+                (DesktopEffects::Plain, All, Bar, HeavyTripleDashed, false),
             ] {
                 let mut root = with_test_workspaces(AppRoot::default());
                 let (client, _rx) = crate::session::client::SessionClient::test_channel();
@@ -1359,6 +1363,7 @@ mod tests {
                 root.config.desktop_effects = effects;
                 root.config.desktop_pane_effects = mode;
                 root.config.pane.titlebar = title;
+                root.config.pane.border_style = border;
                 if title == Integrated {
                     root.config.pane.title_style = CapStyle::Half;
                 }
@@ -1386,6 +1391,10 @@ mod tests {
                 }
                 let mut app = HostedApp::new(tui_lipan::App::new(), root, (), profile, ()).unwrap();
                 let frame = app.frame().unwrap().unwrap();
+                if border == HeavyTripleDashed {
+                    // The TUI and desktop fallback retain the same dashed glyphs.
+                    assert_eq!(frame.surfaces[0].cells.cell(0, 10).unwrap().symbol(), "┇");
+                }
                 let shadows = frame.surfaces.iter().filter(|s| s.shadow.is_some()).count();
                 assert_eq!(
                     shadows,
@@ -1433,7 +1442,7 @@ mod tests {
                     assert_eq!(
                         outline(&frame.surfaces[0]),
                         native_tile.then_some(5.0),
-                        "tile in {effects:?} {mode:?}"
+                        "{border:?} tile in {effects:?} {mode:?}"
                     );
                     assert_eq!(
                         frame.surfaces.iter().skip(1).find_map(outline),

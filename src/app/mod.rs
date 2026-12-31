@@ -1214,6 +1214,72 @@ mod tests {
         });
     }
 
+    #[cfg(feature = "native-pane")]
+    #[test]
+    fn desktop_effects_switch_the_open_dialog_and_workspace_together() {
+        use tui_lipan::host::NativePrimitive;
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let _guard = crate::test_support::lock_config_file();
+            std::fs::write(
+                crate::config::config_path(),
+                "[animations]\nenabled = false\n",
+            )
+            .unwrap();
+            let mut root = with_test_workspaces(AppRoot::default());
+            let (client, _rx) = crate::session::client::SessionClient::test_channel();
+            root.test_session_client = Some(client);
+            root.config.input.frontend = config::InputFrontend::Desktop;
+            root.config.animations.enabled = false;
+            let mut profile = HostProfile::new(
+                120,
+                35,
+                PixelSize {
+                    width: 10,
+                    height: 20,
+                },
+            );
+            profile.max_surfaces = 16;
+            profile.native_rendering = true;
+            let mut app = HostedApp::new(tui_lipan::App::new(), root, (), profile, ()).unwrap();
+            send_hosted_key(&mut app, KeyCode::Char('b'), KeyMods::CTRL);
+            send_hosted_key(&mut app, KeyCode::Char('p'), KeyMods::NONE);
+            for ch in "settings\neffects".chars() {
+                let key = if ch == '\n' {
+                    KeyCode::Enter
+                } else {
+                    KeyCode::Char(ch)
+                };
+                send_hosted_key(&mut app, key, KeyMods::NONE);
+            }
+
+            // Effects toggles on Enter. The picker stays open across both saves.
+            for full in [false, true] {
+                app.dispatch(HostEvent::Key(KeyEvent::new(KeyCode::Enter, KeyMods::NONE)));
+                app.advance().expect("toggle desktop effects");
+                let frame = app.frame().unwrap().expect("redraw Settings");
+                assert_eq!(frame.surfaces.iter().any(|s| s.shadow.is_some()), full);
+                for surface in &frame.surfaces {
+                    assert!(surface.paragraphs.is_empty());
+                    assert!(
+                        surface
+                            .primitives
+                            .iter()
+                            .all(|op| !matches!(op, NativePrimitive::Text { .. }))
+                    );
+                    assert_eq!(
+                        !surface.primitives.is_empty(),
+                        full,
+                        "surface {:?}",
+                        surface.id
+                    );
+                }
+                let generation = frame.generation;
+                app.presented(generation, PresentOutcome::Presented);
+            }
+        });
+    }
+
     #[test]
     fn desktop_pane_effects_keep_tiles_flat_and_choose_frames_per_pane() {
         use crate::config::{DesktopEffects, DesktopPaneEffects::*, InputFrontend};
@@ -1265,27 +1331,27 @@ mod tests {
                 #[cfg(feature = "native-pane")]
                 {
                     use tui_lipan::host::NativePrimitive;
-                    // The tiled frame is on the base surface. The desktop float has its own.
-                    let has_outline = |surface: &tui_lipan::host::Surface<'_>| {
-                        surface.primitives.iter().any(|op| {
-                            matches!(
-                                op,
-                                NativePrimitive::Box {
-                                    stroke: Some(_),
-                                    ..
-                                }
-                            )
+                    // In a 10 px cell, the tile's stroke runs through x=5 and the float
+                    // keeps its outline at the edge of its own surface.
+                    let outline = |surface: &tui_lipan::host::Surface<'_>| {
+                        surface.primitives.iter().find_map(|op| match op {
+                            NativePrimitive::Box {
+                                rect,
+                                stroke: Some((_, width)),
+                                ..
+                            } => Some(rect.x + width / 2.0),
+                            _ => None,
                         })
                     };
                     let native_tile = effects == DesktopEffects::Full && mode == All;
                     assert_eq!(
-                        has_outline(&frame.surfaces[0]),
-                        native_tile,
+                        outline(&frame.surfaces[0]),
+                        native_tile.then_some(5.0),
                         "tile in {effects:?} {mode:?}"
                     );
                     assert_eq!(
-                        frame.surfaces.iter().skip(1).any(has_outline),
-                        native_float,
+                        frame.surfaces.iter().skip(1).find_map(outline),
+                        native_float.then_some(0.5),
                         "float in {effects:?} {mode:?}"
                     );
                 }

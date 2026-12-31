@@ -387,6 +387,7 @@ impl PaneKind {
 #[derive(Clone, Copy)]
 pub(crate) struct PaneFrameChrome {
     pub show_border: bool,
+    pub centered_border: bool,
     pub border_style: BorderStyle,
     /// The border glyphs' colour: `frame_fg` with any breathing alert's transform on it. Anything
     /// that draws in the border's colour should use this rather than `frame_fg` alone.
@@ -418,9 +419,8 @@ pub(super) fn pane_frame_chrome(
     };
     // A standard Frame may replace its glyphs with a pixel outline joined to the heading.
     // Request literal box drawing for terminal-style panes, including the scale overlay.
-    let border_style = if !kind.desktop_effects(ctx, pane)
-        && ctx.state.config.input.frontend != crate::config::InputFrontend::Terminal
-    {
+    let desktop = kind.desktop_effects(ctx, pane);
+    let border_style = if !desktop && animation::desktop_effects(ctx) {
         BorderStyle::Custom {
             glyphs: border.cell_glyphs(),
         }
@@ -542,6 +542,9 @@ pub(super) fn pane_frame_chrome(
         .and_then(|chrome| chrome.pane_focus_gradient)
         .filter(|_| use_gradient && crate::platform::ansi::supports_truecolor());
     PaneFrameChrome {
+        centered_border: desktop
+            && border_mode == PaneBorderMode::Separate
+            && (kind == PaneKind::Tiled || (kind == PaneKind::Scratch && !pane.floating)),
         border_gradient,
         show_border,
         border_style,
@@ -1360,6 +1363,7 @@ pub(crate) fn pane_element(
     let border_mode = pane_config.border_mode;
     let chrome = pane_frame_chrome(ctx, content, effective_focus, kind);
     let PaneFrameChrome {
+        centered_border,
         border_gradient,
         show_border,
         border_style,
@@ -1829,6 +1833,7 @@ pub(crate) fn pane_element(
     // back to plain junctions for arcs.
     let mut body = Frame::new()
         .border(show_border)
+        .centered_border(centered_border)
         .detached_heading(
             pane_config.detached_titlebar
                 && kind.desktop_effects(ctx, pane)

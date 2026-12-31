@@ -336,7 +336,7 @@ Relaunch for the other desktop settings.
 | Key | Values | Default | Description |
 | --- | --- | --- | --- |
 | `second_instance` | `"focus"`, `"new-window"` | `"focus"` | What `rozi-desktop` does when launched without a session target while its primary window is open. |
-| `effects` | `"full"`, `"plain"` | `"full"` | `"full"` adds shadows to dialogs and floating panes, fades floating panes without focus, and moves panes smoothly between cells. A visible square border keeps its corners, even while dragging. `"plain"` draws `rozi-desktop` the way rozi looks in a terminal. |
+| `effects` | `"full"`, `"plain"` | `"full"` | Both modes keep rozi's text on the terminal grid. `"full"` adds desktop controls, shadows on dialogs and floating panes, fading on unfocused floats and smooth movement between cells. Square borders stay square while dragging. `"plain"` uses terminal rendering throughout, including dialogs and [native apps](layouts-and-panes.md#native-applications-in-rozi-desktop). |
 | `pane_effects` | `"off"`, `"floating"`, `"all"` | `"all"` | In **Settings → Desktop → Pane effects**, choose which panes use desktop borders and joined titlebars. **Floating only** includes popups and Spatial tiles. **Off** uses terminal borders and titlebars everywhere. Dialogs keep their effects. Requires `effects = "full"`. |
 | `floating_active_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the focused floating pane or Spatial tile with pane effects enabled. |
 | `floating_inactive_opacity` | float (`0.0..=1.0`) | `0.9` | Opacity of unfocused floating panes, unfocused Spatial tiles and dragged panes with pane effects enabled. `1.0` keeps them opaque. |

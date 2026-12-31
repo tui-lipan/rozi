@@ -65,10 +65,11 @@ fn install_theme(ctx: &mut Context<AppRoot>, theme: Theme, retain: bool) {
     let host_bg = ctx.host_terminal_colors().map(|colors| colors.bg);
     let follow_terminal = ctx.state.config.pane.background_follows_terminal
         && ctx.state.config.input.frontend == crate::config::InputFrontend::Terminal;
-    let theme = apply_backdrop_policy(theme, host_bg, follow_terminal);
+    let mut theme = apply_backdrop_policy(theme, host_bg, follow_terminal);
     ctx.state.theme = if ctx.state.config.desktop_effects == crate::config::DesktopEffects::Full {
         apply_default_overlay_chrome(theme)
     } else {
+        theme.overlay_chrome = Default::default();
         theme
     };
     apply_terminal_palette_to_state(&mut ctx.state);

@@ -1646,6 +1646,7 @@ fn clipped_pane_element(
         .width(width)
         .height(height)
         .border(overlay.chrome.show_border)
+        .centered_border(overlay.chrome.centered_border)
         .border_style(overlay.chrome.border_style)
         .border_gradient(border_gradient)
         .style(overlay_style)
@@ -2398,6 +2399,7 @@ mod scale_border_tests {
             let gradient = ColorGradient::new(Color::Rgb(255, 0, 0), Color::Rgb(0, 0, 255));
             let chrome = PaneFrameChrome {
                 show_border: true,
+                centered_border: false,
                 border_style: BorderStyle::Plain,
                 frame_fg_style: Style::new().fg(Color::Rgb(1, 2, 3)),
                 frame_bg: Paint::Solid(Color::Black),

@@ -202,6 +202,9 @@ fn session_content(
 }
 
 pub fn render(ctx: &Context<AppRoot>) -> Element {
+    #[cfg(feature = "native-pane")]
+    ctx.set_native_rendering(animation::desktop_effects(ctx));
+
     let theme = &ctx.state.theme;
     let viewport = ctx.viewport();
     // Sampled before anything derives geometry, because the columns the sidebar reserves are a
@@ -499,7 +502,7 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     // Non-modal live-practice coach HUD: floats in a corner over live panes and stays below
     // which-key and modal overlays so commands, mouse drags, and pickers work uninterrupted.
     if let Some((rect, element)) = overlays::tutorial_coach_layer(ctx, content_viewport) {
-        let element: Element = if ctx.host_surface_limit() > 1 {
+        let element: Element = if animation::desktop_effects(ctx) {
             Animated::new(element)
                 .transition(crate::layout::anim::instant_transition())
                 .promote_surface(true)
@@ -520,7 +523,7 @@ pub fn render(ctx: &Context<AppRoot>) -> Element {
     // Above the panes so it is never covered, below the modal overlays so it never competes with
     // one - and passthrough, because it is chrome that must not eat a click meant for a pane.
     if let Some((rect, element)) = which_key::layer(ctx, content_viewport) {
-        let element: Element = if ctx.host_surface_limit() > 1 {
+        let element: Element = if animation::desktop_effects(ctx) {
             Animated::new(element)
                 .transition(crate::layout::anim::instant_transition())
                 .promote_surface(true)

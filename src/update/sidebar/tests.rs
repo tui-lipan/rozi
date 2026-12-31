@@ -2713,6 +2713,25 @@ fn remote_tree_showing(
 }
 
 #[test]
+fn nested_ssh_keeps_the_remote_tree_on_the_session_host() {
+    crate::test_support::on_large_stack(|| {
+        let (mut backend, outbound) = remote_tree_showing("loaded.rs");
+        let pane = &mut backend.state_mut().current_mut().workspaces[0].panes[0];
+        pane.identity.cwd = Some("/launch".into());
+        pane.terminal.cwd = Some("/other/repo".into());
+        pane.terminal.cwd_host = Some("other".into());
+        pane.terminal.project_root = Some("/other".into());
+        sync_tree_frame(&mut backend);
+        assert_eq!(listed_directories(&outbound), ["/launch"]);
+        assert_eq!(backend.state().sidebar.tree_repo, None);
+        assert_eq!(
+            crate::pane::lifecycle::session_spawn_cwd(backend.state()).as_deref(),
+            Some("/launch")
+        );
+    });
+}
+
+#[test]
 fn sidebar_roots_follow_the_scratchpad_only_for_local_sessions() {
     crate::test_support::on_large_stack(|| {
         let (mut backend, outbound) = remote_tree_showing("loaded.rs");

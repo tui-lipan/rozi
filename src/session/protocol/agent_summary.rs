@@ -68,6 +68,9 @@ pub struct AgentSummary {
     /// [`super::AgentRecord::helper`].
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub helper: bool,
+    /// The program lists this conversation but does not show it in the pane.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub background: bool,
     /// Whether the agent accepts mid-turn input, according to the server's definition.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub follow_ups: Option<bool>,
@@ -158,6 +161,7 @@ mod tests {
             held: 0,
             awaiting: 0,
             helper: false,
+            background: false,
             follow_ups: None,
             seen: None,
             changed_at: 0,

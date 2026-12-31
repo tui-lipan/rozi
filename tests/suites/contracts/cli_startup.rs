@@ -29,8 +29,16 @@ mod unix {
 
     fn command(root: &std::path::Path) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_rozi"));
+        // The caller's pane identity belongs to a different runtime, even with --socket.
+        for (key, _) in std::env::vars_os() {
+            let name = key.to_string_lossy();
+            if name == "ROZI" || name.starts_with("ROZI_") {
+                command.env_remove(key);
+            }
+        }
         command
             .env("HOME", root)
+            .env("XDG_CACHE_HOME", root.join("cache"))
             .env("XDG_CONFIG_HOME", root.join("config"))
             .env("XDG_STATE_HOME", root.join("state"))
             .env("XDG_DATA_HOME", root.join("data"))
@@ -327,13 +335,7 @@ mod unix {
         let root = isolated_home("ask-wait");
         let socket = root.join("control.sock");
         let listener = UnixListener::bind(&socket).unwrap();
-        let mut command = command(&root);
-        for (key, _) in std::env::vars_os() {
-            if key.to_string_lossy().starts_with("ROZI") {
-                command.env_remove(key);
-            }
-        }
-        let child = command
+        let child = command(&root)
             .args(["--socket", socket.to_str().unwrap()])
             .args([
                 "agents",
@@ -401,10 +403,13 @@ mod unix {
             match listener.accept() {
                 Ok(connection) => break connection,
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    assert!(
-                        child.try_wait().unwrap().is_none(),
-                        "control client exited before connecting"
-                    );
+                    if let Some(status) = child.try_wait().unwrap() {
+                        let output = child.wait_with_output().unwrap();
+                        panic!(
+                            "control client exited before connecting ({status}): {}",
+                            String::from_utf8_lossy(&output.stderr)
+                        );
+                    }
                     assert!(Instant::now() < deadline, "control client did not connect");
                     std::thread::sleep(Duration::from_millis(10));
                 }

@@ -58,6 +58,22 @@ merging and tagging. The GitHub timestamps cannot separate those activities.
    The shared verification script checks the two signed manifests separately. This was
    independent of the tag failure.
 
+## What the packaging previews measured
+
+The workflow changes in [#715](https://github.com/tui-lipan/rozi/pull/715) triggered full
+previews. A version-only PR skips this work. The tag still needs it.
+
+- In the [first preview](https://github.com/tui-lipan/rozi/actions/runs/52984787588),
+  both Windows builds finished within 23m20s of kickoff. The installer took 1m32s once
+  started, but waited for the last Mac build until 73m15s after kickoff. The installer
+  matrix waits for both build matrices, so a shortage on one platform delays all three.
+- In a [later preview](https://github.com/tui-lipan/rozi/actions/runs/53006134180/attempts/1),
+  both Windows builds finished within 28m51s. GitHub canceled the two Mac desktop builds
+  after 34m02s and 41m06s without assigning either a runner. Neither job ran a single step.
+
+These are unsigned previews. They measure build overlap and queue delays. They cannot
+establish the time to publish a signed release.
+
 ## Budget for the next release
 
 A tenfold improvement means **27m24s from draft to publication**. The following is a model

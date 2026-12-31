@@ -2056,6 +2056,7 @@ mod tests {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/extensions");
         for directory in [
             "git-tools",
+            "file-tools",
             "activity-dashboard",
             "pr-dashboard",
             "docker",

@@ -67,6 +67,8 @@ pub enum ControlCapability {
     ExtensionLinkHandlers,
     /// This host's extension runtime gives every process it starts a state directory on that host.
     ExtensionStateDir,
+    /// Context menus accept file, directory and git-file targets in the sidebar.
+    FileContextMenus,
     /// A UI answers `agents-overview`, every agent it knows about in every session and on every
     /// connected host, and `agent-go`, which goes to one of them.
     GlobalAgents,
@@ -154,7 +156,7 @@ pub enum ControlCapability {
 
 impl ControlCapability {
     /// Every control capability this binary has, in name order.
-    pub const ALL: [ControlCapability; 56] = [
+    pub const ALL: [ControlCapability; 57] = [
         ControlCapability::AgentAnswers,
         ControlCapability::AgentAskNoReply,
         ControlCapability::AgentAskNow,
@@ -179,6 +181,7 @@ impl ControlCapability {
         ControlCapability::DetachedSessionCreate,
         ControlCapability::ExtensionLinkHandlers,
         ControlCapability::ExtensionStateDir,
+        ControlCapability::FileContextMenus,
         ControlCapability::GlobalAgents,
         ControlCapability::LayoutControl,
         ControlCapability::LinkedWorkspaces,
@@ -240,6 +243,7 @@ impl ControlCapability {
             ControlCapability::DetachedSessionCreate => "detached-session-create",
             ControlCapability::ExtensionLinkHandlers => "extension-link-handlers",
             ControlCapability::ExtensionStateDir => "extension-state-dir",
+            ControlCapability::FileContextMenus => "file-context-menus",
             ControlCapability::GlobalAgents => "global-agents",
             ControlCapability::LayoutControl => "layout-control",
             ControlCapability::PaneControl => "pane-control",

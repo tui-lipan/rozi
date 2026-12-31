@@ -45,7 +45,7 @@ pub(super) fn parse_targets(on: Option<Vec<String>>) -> Result<Vec<MenuTarget>, 
     let mut targets = Vec::new();
     for value in &on {
         let target = MenuTarget::parse(value).ok_or_else(|| {
-            format!("has unknown `on` value `{value}` (expected pane or empty-workspace)")
+            format!("has unknown `on` value `{value}` (expected pane, empty-workspace, file, directory or git-file)")
         })?;
         if !targets.contains(&target) {
             targets.push(target);

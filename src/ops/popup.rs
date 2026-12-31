@@ -144,6 +144,9 @@ pub(crate) fn close(ctx: &mut Context<AppRoot>) -> Update {
     let timeout = crate::layout::anim::retained_pane_timeout_for_pane(animations, pane, frame_rate);
     ctx.state
         .begin_pane_event(crate::layout::anim::GeometryAnimation::Close);
+    if ctx.state.current().remote_host.is_some() {
+        crate::update::sidebar::bump_git_refresh(&mut ctx.state.sidebar);
+    }
     restore_focus(ctx);
     Update::full_with_command(crate::pane::lifecycle::prune_closed_command(
         ctx.link(),

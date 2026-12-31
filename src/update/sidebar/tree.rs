@@ -299,7 +299,7 @@ pub(crate) fn request_repository_refresh(ctx: &mut Context<AppRoot>) {
     bump_git_refresh(sidebar);
 }
 
-fn bump_git_refresh(sidebar: &mut crate::state::SidebarState) {
+pub(crate) fn bump_git_refresh(sidebar: &mut crate::state::SidebarState) {
     sidebar.git_refresh_token = sidebar.git_refresh_token.wrapping_add(1);
 }
 

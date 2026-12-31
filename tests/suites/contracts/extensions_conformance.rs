@@ -8,6 +8,15 @@ const EXAMPLES: &[(&str, &[&str], &[&str])] = &[
         &[],
     ),
     (
+        "file-tools",
+        &[
+            "file-tools.rename",
+            "file-tools.new-folder",
+            "file-tools.stage",
+        ],
+        &[],
+    ),
+    (
         "pr-dashboard",
         &["pr-dashboard.open"],
         &["pr-dashboard.watch"],

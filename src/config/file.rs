@@ -4101,6 +4101,94 @@ label = "Nothing"
         assert_eq!(menus, [("Lazygit", false), ("Say", false), ("Open", true)]);
     }
 
+    #[test]
+    fn file_context_menus_keep_only_commands_on_the_files_host() {
+        use crate::ops::context_menu::contributed::menus;
+        use crate::state::{ContextMenuTarget, SidebarFileMenu, State};
+        let temp = tempfile::tempdir().unwrap();
+        let scan = scan_with(
+            temp.path(),
+            r#"[extension]
+id = "tools"
+api = 1
+[[commands]]
+id = "local"
+exec = ["git"]
+[[commands]]
+id = "host"
+placement = "active-session"
+shell = "true"
+[[context_menus]]
+name = "tools"
+label = "Tools"
+on = ["file", "directory", "git-file"]
+entries = [{ label = "Local", command = "local" }, { label = "Host", command = "host" }]
+"#,
+        );
+        let hints = crate::config::authoring_hints(&scan.entries()[0]);
+        assert_eq!(hints.len(), 1, "{hints:?}");
+        assert!(hints[0].contains("`local`") && hints[0].contains("active-session"));
+        let loaded = load_config_from_text_with_extensions(
+            r#"[[context_menus]]
+label = "Open"
+on = ["file", "directory", "git-file"]
+entries = [
+    { label = "Run", run = "true" },
+    { label = "Popup", popup = "true" },
+    { label = "Exec", exec = "true" },
+    { label = "Send", send = "hi" },
+]
+"#,
+            Path::new("config.toml"),
+            scan,
+            Vec::new(),
+        );
+        assert!(loaded.warnings.is_empty(), "{:?}", loaded.warnings);
+        let local = &["Run", "Popup", "Exec", "Local", "Host"][..];
+        for (remote, scratch, launcher, expected) in [
+            (false, false, None, local),
+            (false, true, None, local),
+            (true, false, None, &["Run", "Popup", "Host"]),
+            (true, true, None, &[]),
+            (false, true, Some("pc"), &[]),
+        ] {
+            let mut state = State::new(loaded.config.clone(), Default::default());
+            if let Some(host) = launcher {
+                *state.current_mut() = crate::state::Attachment::new();
+                state.launcher_scope =
+                    Some(crate::session::remote::RemoteTarget::Alias(host.into()));
+            }
+            state.current_mut().remote_host = remote.then(|| "pc".into());
+            state.scratch_visible = scratch;
+            for (tab, directory) in [
+                ("files", false),
+                ("files", true),
+                ("git", false),
+                ("git", true),
+            ] {
+                let target = ContextMenuTarget::SidebarFile(SidebarFileMenu {
+                    tab: crate::config::SidebarTabId::new(tab),
+                    directory,
+                    root: "/repo".into(),
+                    path: "/repo/removed".into(),
+                    epoch: state.runtime_epoch,
+                    config_epoch: state.sidebar.config_epoch,
+                });
+                let offered = menus(&state, &target);
+                if expected.is_empty() || (tab == "git" && directory) {
+                    assert!(offered.is_empty(), "{offered:?}");
+                } else {
+                    let labels: Vec<_> = offered
+                        .iter()
+                        .flat_map(|menu| &menu.rows)
+                        .map(|row| row.label.as_str())
+                        .collect();
+                    assert_eq!(labels, expected, "{remote} {scratch} {tab} {directory}");
+                }
+            }
+        }
+    }
+
     const NAVIGATION_MANIFEST: &str = "[extension]\nid = \"vim-rozi\"\napi = 1\n\
          [[navigation_targets]]\nname = \"vim\"\nprograms = [\"nvim\", \"zed\"]\n";
 

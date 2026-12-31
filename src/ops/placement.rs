@@ -1092,6 +1092,12 @@ fn worker_exited(
     let Some(process) = ctx.state.extension_runtime.processes.remove(&worker) else {
         return Update::none();
     };
+    if matches!(process.purpose, WorkerPurpose::Command { .. })
+        && let HostKey::Remote(target) = &process.host
+        && Some(target) == ctx.state.current().remote_target.as_ref()
+    {
+        crate::update::sidebar::bump_git_refresh(&mut ctx.state.sidebar);
+    }
     match process.purpose {
         WorkerPurpose::Service { key } => {
             service_exited(ctx, &key, worker, code, killed);
@@ -1698,6 +1704,34 @@ mod tests {
                 event: RuntimeEvent::Message(message),
             })
             .unwrap();
+    }
+
+    #[test]
+    fn placed_command_exit_refreshes_only_the_visible_remote_tree() {
+        crate::test_support::on_large_stack(|| {
+            let (mut backend, on_pc, on_server) = two_hosts();
+            backend.state_mut().current_mut().remote_host = Some("pc".into());
+            backend.dispatch(crate::Msg::SidebarTreeFocused).unwrap();
+            let before = backend.state().sidebar.git_refresh_token;
+            for (host, epoch, worker) in [("server", 2, on_server), ("pc", 1, on_pc)] {
+                report(
+                    &mut backend,
+                    host,
+                    epoch,
+                    Message::Exited {
+                        worker: worker.0,
+                        code: Some(0),
+                        killed: false,
+                        timed_out: false,
+                        output: None,
+                    },
+                );
+                assert_eq!(
+                    backend.state().sidebar.git_refresh_token != before,
+                    host == "pc"
+                );
+            }
+        });
     }
 
     /// The same bundle staging on two hosts: one host failing it fails only its own launch.

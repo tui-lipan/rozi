@@ -51,6 +51,7 @@ chmod 700 "$XDG_RUNTIME_DIR"
 
 for extension in \
     git-tools \
+    file-tools \
     pr-dashboard \
     docker \
     ssh-tools \

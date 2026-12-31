@@ -72,6 +72,8 @@ jobs:
             echo 'os=["ubuntu-latest","windows-latest"]' >> "$GITHUB_OUTPUT"
           fi
 
+  # native-engine changes only rozi. Share the test-profile dependencies with test and
+  # remote-ssh so each OS caches them once.
   native-history:
     name: Native history snapshots on ${{ matrix.os }}
     needs: scope
@@ -87,6 +89,8 @@ jobs:
         with:
           toolchain: "1.96"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
+        with:
+          shared-key: native-history
       - name: Native replay, real shell reattachment and server restoration
         run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} -X utf8 tools/test --locked --native-history
 
@@ -144,6 +148,8 @@ jobs:
         with:
           toolchain: "1.96"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: native-history
       # This includes extension argv/path probes and service child/grandchild termination tests;
       # keep it native rather than replacing the matrix with cross-compilation.
       #
@@ -271,6 +277,8 @@ jobs:
         with:
           toolchain: "1.96"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: native-history
       - name: Set up key-based SSH to localhost
         shell: bash
         run: |

@@ -12,7 +12,8 @@
     "*": "deny",
     "read": {
       "*": "deny",
-      "release-notes-input.md": "allow"
+      "release-notes-input.md": "allow",
+      "release-notes.md": "allow"
     },
     "edit": {
       "*": "deny",

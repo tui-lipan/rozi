@@ -1282,8 +1282,11 @@ mod tests {
 
     #[cfg(feature = "native-pane")]
     #[test]
-    fn floating_bar_caps_keep_their_tips_above_a_rounded_frame() {
-        use crate::pane::chrome::PaneBorderMode;
+    fn floating_title_caps_keep_their_tips_at_surface_corners() {
+        use crate::pane::chrome::{
+            PaneBorderMode,
+            PaneTitlebarMode::{Bar, Integrated},
+        };
         use tui_lipan::host::NativePrimitive;
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();
@@ -1291,12 +1294,14 @@ mod tests {
                 left: '◥',
                 right: '◤',
             };
-            for (cap, detached, border, rounded_clip) in [
-                (CapStyle::Slant, true, true, false),
-                (custom, false, true, false),
-                (custom, true, false, false),
-                (CapStyle::Round, true, true, true),
-                (CapStyle::Padded, true, true, true),
+            for (title, cap, detached, border, rounded_clip) in [
+                (Bar, CapStyle::Slant, true, true, false),
+                (Bar, custom, false, true, false),
+                (Bar, custom, true, false, false),
+                (Bar, CapStyle::Round, true, true, true),
+                (Bar, CapStyle::Padded, true, true, true),
+                (Integrated, CapStyle::Slant, false, false, false),
+                (Integrated, CapStyle::Slant, false, true, true),
             ] {
                 let mut root = with_test_workspaces(AppRoot::default());
                 let (client, _rx) = crate::session::client::SessionClient::test_channel();
@@ -1306,6 +1311,7 @@ mod tests {
                 let pane = &mut root.config.pane;
                 pane.float_border_style = crate::state::PaneBorderStyle::Rounded;
                 pane.detached_titlebar = detached;
+                pane.titlebar = title;
                 pane.title_style = cap;
                 if !border {
                     pane.border_mode = PaneBorderMode::None;
@@ -1326,7 +1332,11 @@ mod tests {
                 let mut app = HostedApp::new(tui_lipan::App::new(), root, (), profile, ()).unwrap();
                 let frame = app.frame().unwrap().unwrap();
                 let float = frame.surfaces.iter().find(|s| s.shadow.is_some()).unwrap();
-                assert_eq!(float.corner_radius > 0., rounded_clip, "{cap:?}");
+                assert_eq!(
+                    float.corner_radius > 0.,
+                    rounded_clip,
+                    "{title:?} {cap:?}, border={border}"
+                );
                 assert_eq!(
                     float.primitives.iter().any(|op| matches!(op,
                         NativePrimitive::Box { stroke: Some(_), radius, .. } if *radius > 0.

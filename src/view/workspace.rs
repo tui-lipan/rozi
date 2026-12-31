@@ -801,7 +801,7 @@ pub(crate) fn render_workspace_panes(
         // Capped titles paint their seam cap in the neighbor's title color so a shared cell reads
         // as a split junction; only same-row neighbors (their titlebar on this pane's top row)
         // qualify, so a taller pane above the seam leaves the cap on the plain backdrop.
-        let bar_style = if pane_config.show_titles && pane_config.titlebar.takes_outer_row() {
+        let title_style = if pane_config.show_titles && pane_config.titlebar.fills_strip() {
             super::pane::title_cap_style(ctx)
         } else {
             CapStyle::Padded
@@ -809,7 +809,8 @@ pub(crate) fn render_workspace_panes(
         let (seam_left_bg, seam_right_bg) = if merge_layering
             && !pane.floating
             && !pane.fullscreen
-            && bar_style.chars().is_some()
+            && pane_config.titlebar.takes_outer_row()
+            && title_style.chars().is_some()
         {
             seam_neighbor_title_bgs(ctx, &placements, pane.id, base_rect, focused_pane)
         } else {
@@ -1079,13 +1080,14 @@ pub(crate) fn render_workspace_panes(
             focused_pane,
             kind,
         );
-        // The surface clips the title too. Keep the whole corner cell for glyph caps
-        // that can reach the top edge. The frame below draws its own rounded corners.
+        // Bar and borderless Integrated titles place their caps at the surface corners.
+        // A visible frame draws its own rounded corners below a Bar.
         let square_clip = (chrome.show_border && chrome.border_style != BorderStyle::Rounded)
-            || matches!(
-                bar_style,
-                CapStyle::Slant | CapStyle::Half | CapStyle::Custom { .. }
-            );
+            || ((pane_config.titlebar.takes_outer_row() || !chrome.show_border)
+                && matches!(
+                    title_style,
+                    CapStyle::Slant | CapStyle::Half | CapStyle::Custom { .. }
+                ));
         if !preview
             && square_clip
             && let Some(surface) = &mut surface_style.chrome

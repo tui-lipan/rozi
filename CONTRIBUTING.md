@@ -74,9 +74,11 @@ cargo test --test pane_suite pane_slide_smoke
 ```
 
 Run the full suite with `python3 tools/test`. On Linux it runs independent test binaries and
-Cargo doctests in parallel. Other platforms and runs with `RUST_TEST_THREADS` set use
-`cargo test --no-fail-fast`. Set `RUST_TEST_THREADS` if you rely on a custom runner defined
-in Cargo configuration.
+Cargo doctests in parallel. With eight or more available CPUs, it also splits the library
+tests into four non-overlapping groups. The output shows the command to rerun each group.
+
+Other platforms and runs with `RUST_TEST_THREADS` set use `cargo test --no-fail-fast`.
+Set `RUST_TEST_THREADS` if you rely on a custom runner defined in Cargo configuration.
 
 For per-test process isolation, [cargo-nextest](https://nexte.st) users can run
 `cargo nextest run` separately. It skips doctests.

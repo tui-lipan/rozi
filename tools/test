@@ -3,6 +3,7 @@
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -29,8 +30,7 @@ def main():
     if build.returncode:
         return build.returncode
 
-    # Start long suites first. Leave the library's thousands of cases to libtest's default
-    # parallelism and limit the number of process-heavy integration cases running together.
+    # Start long suites first and limit concurrent process-heavy integration cases.
     long_suites = {
         "session_suite",
         "session_actions_e2e",
@@ -39,6 +39,7 @@ def main():
         "ui_chrome_suite",
     }
     cpus = len(os.sched_getaffinity(0))
+    split_library = cpus >= 8
     tests = []
     for item in map(json.loads, build.stdout.splitlines()):
         if not (item.get("executable") and item["profile"]["test"]):
@@ -49,6 +50,13 @@ def main():
         name = item["target"]["name"]
         if "lib" in item["target"]["kind"]:
             priority = 0
+            if split_library:
+                command.extend(["--test-threads", str(min(6, cpus // 2))])
+                # libtest matches substrings. Exclude each group from all later runs
+                # so names like ops::session:: run once. The last run gets the rest.
+                for group in ("update::", "session::", "ops::"):
+                    tests.append((priority, group, [*command, group]))
+                    command.extend(["--skip", group])
         elif name in long_suites:
             priority = 1
         else:
@@ -59,17 +67,19 @@ def main():
 
     tests.append((2, "doctests", [*cargo, "--doc"]))
     failed = False
-    with ThreadPoolExecutor(max_workers=min(6, cpus)) as pool:
+    workers = min(9 if split_library else 6, cpus)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
         jobs = [
             pool.submit(subprocess.run, command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
             for _, _, command in sorted(tests)
         ]
         for job in as_completed(jobs):
             result = job.result()
-            print(f"Running {result.args[0]}")
+            label = shlex.join(result.args)
+            print(f"Running {label}")
             print(result.stdout.decode(errors="replace"), flush=True)
             if result.returncode:
-                print(f"{result.args[0]} exited with {result.returncode}", file=sys.stderr)
+                print(f"{label} exited with {result.returncode}", file=sys.stderr)
                 failed = True
 
     return failed

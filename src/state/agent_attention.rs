@@ -318,6 +318,7 @@ mod tests {
             held: 0,
             awaiting: 0,
             helper: false,
+            background: false,
             follow_ups: None,
             seen: None,
             changed_at: 0,

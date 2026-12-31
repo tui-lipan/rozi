@@ -1090,6 +1090,7 @@ fn summary_edges_report_transitions_rather_than_standing_states() {
         held: 0,
         awaiting: 0,
         helper: false,
+        background: false,
         follow_ups: None,
         seen: None,
         changed_at: 0,

@@ -3638,6 +3638,16 @@ fn a_pane_publishing_rows_contributes_one_named_summary_per_row() {
     assert_eq!(summaries[0].task.as_deref(), Some("running tests"));
     assert_eq!(summaries[1].task.as_deref(), Some("waiting on approval"));
     assert!(!summaries[0].same_agent(&summaries[1]));
+    assert!(!summaries[0].background);
+    assert!(summaries[1].background);
+
+    let rows = &mut server.panes.get_mut(&1).unwrap().runtime.rows;
+    rows[0].active = false;
+    rows[1].active = true;
+    let switched = server.agent_summaries();
+    assert!(summaries[0].same_agent(&switched[0]));
+    assert!(switched[0].background);
+    assert!(!switched[1].background);
 }
 
 /// A pane's own agent that published no rows names its work only in its terminal title. The

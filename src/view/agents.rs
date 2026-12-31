@@ -122,8 +122,7 @@ pub(crate) struct GlobalAgentRow {
     /// untitled runs in one checkout - and `None` for every row that reads apart on its own.
     pub ordinal: Option<usize>,
     /// A run its client keeps behind the one it shows. See
-    /// [`crate::view::sidebar::agents::is_background_run`]. Another session's summary does not say,
-    /// so its rows are never marked.
+    /// [`crate::view::sidebar::agents::is_background_run`].
     pub background: bool,
     /// Which host to ask about the checkout's pull request, and as what repository: the session's
     /// own host. `None` outside a checkout, and for one reached through an SSH shell in a pane,
@@ -719,6 +718,7 @@ mod tests {
             held: 0,
             awaiting: 0,
             helper: false,
+            background: false,
             follow_ups: None,
             seen: None,
             changed_at: 0,

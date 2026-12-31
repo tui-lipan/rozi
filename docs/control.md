@@ -391,6 +391,7 @@ to a UI or session:
     "detached-session-create",
     "extension-link-handlers",
     "extension-state-dir",
+    "file-context-menus",
     "global-agents",
     "layout-control",
     "pane-control",

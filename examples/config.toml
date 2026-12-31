@@ -392,7 +392,7 @@
 #clear_selection_after_copy = false
 
 [mouse]
-# Right-click menus on panes, workspace tabs, and picker rows.
+# Right-click menus on panes, workspaces, sidebar tabs and rows, and picker rows.
 #context_menus = true
 # Held with a right click, opens the pane menu over a program that tracks the mouse. "off" or
 # modifiers joined with "-", such as "ctrl-shift".
@@ -764,12 +764,19 @@
 #label = "Review"
 #command = 'claude "/review"'
 
-# Rows added to the right-click menus of panes and, with on, empty workspaces. The selected
-# text and the clicked pane arrive as ROZI_SELECTION and ROZI_SOURCE_PANE.
+# Right-click rows default to panes. The selected text and the clicked pane arrive as
+# ROZI_SELECTION and ROZI_SOURCE_PANE.
 [[context_menus]]
 #label = "Lazygit"
 #on = ["pane", "empty-workspace"]
 #popup = "lazygit"
+
+# Files accepts "file" and "directory". Git accepts "git-file", including deleted files.
+# Quote the absolute path in ROZI_FILE. In remote sessions use run or popup.
+[[context_menus]]
+#label = "File details"
+#on = ["file", "directory"]
+#popup = 'stat -- "$ROZI_FILE"'
 
 # entries makes a submenu.
 [[context_menus]]

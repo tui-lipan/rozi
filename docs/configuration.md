@@ -631,7 +631,7 @@ These settings apply on reload and are also in the General category of Settings.
 
 | Key | Type | Default | Constraints and behavior |
 | --- | --- | --- | --- |
-| `context_menus` | bool | `true` | Right-click [menus](terminal.md#context-menus) on panes, workspace tabs, and Sessions and Agents rows. |
+| `context_menus` | bool | `true` | Right-click [menus](terminal.md#context-menus) on panes, workspaces, sidebar tabs and rows, and Sessions and Agents picker rows. |
 | `context_menu_modifier` | string | `"ctrl"` | Held with a right click, opens the pane menu even over a program that tracks the mouse. `"off"`, or `ctrl`, `alt` (or `option`), `shift`, and `super` (or `cmd`) joined with `-`. |
 | `hidden_menus` | string array | `[]` | IDs of extension menus to hide, such as `"agent-launcher.agents"`. `rozi extensions list --verbose` prints them. |
 
@@ -1109,14 +1109,19 @@ Agents that are not installed are left out.
 
 ## `[[context_menus]]`
 
-Add a row or a submenu to the [right-click menus](terminal.md#context-menus) of panes and empty
-workspaces.
+Add a row or a submenu to the [right-click menus](terminal.md#context-menus) of panes, empty
+workspaces, and rows in the sidebar’s [Files and Git tabs](sidebar.md#files).
 
 ```toml
 [[context_menus]]
 label = "Lazygit"
 on = ["pane", "empty-workspace"]
 popup = "lazygit"
+
+[[context_menus]]
+label = "File details"
+on = ["file", "directory"]
+popup = 'stat -- "$ROZI_FILE"'
 
 [[context_menus]]
 label = "Ask about selection"
@@ -1129,23 +1134,31 @@ entries = [
 | Key | Type | Default | Constraints and behavior |
 | --- | --- | --- | --- |
 | `label` | string | required | The row's text. |
-| `on` | string array | `["pane"]` | `"pane"` and `"empty-workspace"`, which includes the background of a Spatial workspace. |
+| `on` | string array | `["pane"]` | `"pane"`, `"empty-workspace"` (including a Spatial background), `"file"` or `"directory"` in Files, and `"git-file"` for files in Git, including deleted files. |
 | `entries` | array of tables | none | Makes a submenu. Each entry has a `label` and one action. |
 | `command` | string | unset | Configured or extension command ID. |
 | `run`, `popup`, `exec` | string | unset | Shell command in a new pane, a floating popup, or without a pane. |
-| `send` | string | unset | Text to type into the clicked pane. Not offered on an empty workspace. |
+| `send` | string | unset | Text to type into the clicked pane. Only offered on `pane`. |
 | `keep_open` | bool | `true` | Preserve output after `run` or `popup` exits. |
 
 Set exactly one of `entries`, `command`, `run`, `popup`, `exec`, or `send`. A `run` pane opens beside
-the clicked pane, and commands start in its directory. They receive these variables; quote them in
-shell commands:
+the clicked pane. Commands start in that pane's directory or, for sidebar rows, the focused pane's
+directory.
+
+For files and directories, rozi shows only commands that run on the machine holding the path.
+In a remote session this includes `run`, `popup`, and extension commands with
+`placement = "active-session"`. Opening the scratchpad in a remote session hides all contributed
+file rows. A submenu disappears when none of its rows apply.
+
+Quote these variables in shell commands.
 
 | Variable | Value |
 | --- | --- |
 | `ROZI_SELECTION` | Text selected in the clicked pane, up to 8 KiB, or empty. |
-| `ROZI_MENU_TARGET` | `pane` or `empty-workspace`. |
+| `ROZI_MENU_TARGET` | The matching `on` value. |
+| `ROZI_FILE` | Absolute path as spelled on the file's host. Unset for panes and empty workspaces. |
 | `ROZI_MENU_ENTRY` | ID of the chosen row of a [stream menu](writing-extensions.md#stream-menus), or empty. |
-| `ROZI_SOURCE_PANE` | The clicked pane, or empty. |
+| `ROZI_SOURCE_PANE` | The clicked pane, the focused pane for a sidebar row, or empty for an empty workspace. |
 | `ROZI_SOURCE_SESSION` | Opaque session-server instance ID of the session on screen. |
 | `ROZI_REMOTE_HOST` | Remote session host, or empty for local sessions. |
 

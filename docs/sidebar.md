@@ -339,7 +339,9 @@ is, and does not expand or collapse directories.
 
 A symlink shows its target, as in `guide-link.md → AGENTS.md`. A linked directory does not expand.
 
-Right-click a row to copy or insert its path.
+Right-click a row to copy or insert its path. Your [context menus](configuration.md#context_menus)
+and extensions can add commands below those actions for files and directories in Files, and for
+changed files in Git, even after deletion.
 
 Hidden entries, whose names start with a dot, appear dimmed in Files and Git. Turn off the tab's
 **Hidden files** setting to leave them out. Entries that Git ignores, such as a `target/` build
@@ -380,8 +382,9 @@ loading, or when changes are unavailable. In a remote session, `git` must be on 
 Files and Git update as files change. Git status follows every tracked directory, open or not, so a
 file an agent edits under a collapsed directory still shows up as changed. On a filesystem that does
 not report changes, such as some network mounts, or in a repository with more than 4,096 tracked
-directories, the tree rereads every five seconds instead. In a remote session, both refresh when a
-command finishes and every few seconds. Neither refreshes while hidden.
+directories, the tree rereads every five seconds instead. In a remote session, both refresh every
+five seconds, when a pane or session-host extension command finishes, and when a popup closes.
+Neither refreshes while hidden.
 
 ## Worktrees
 

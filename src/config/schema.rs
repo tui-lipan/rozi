@@ -2059,13 +2059,23 @@ pub enum LinkAction {
 pub enum MenuTarget {
     Pane,
     EmptyWorkspace,
+    File,
+    Directory,
+    GitFile,
 }
 
 impl MenuTarget {
+    pub(crate) fn is_file(self) -> bool {
+        matches!(self, Self::File | Self::Directory | Self::GitFile)
+    }
+
     pub fn parse(value: &str) -> Option<Self> {
         match value.trim() {
             "pane" => Some(Self::Pane),
             "empty-workspace" => Some(Self::EmptyWorkspace),
+            "file" => Some(Self::File),
+            "directory" => Some(Self::Directory),
+            "git-file" => Some(Self::GitFile),
             _ => None,
         }
     }
@@ -2074,6 +2084,9 @@ impl MenuTarget {
         match self {
             Self::Pane => "pane",
             Self::EmptyWorkspace => "empty-workspace",
+            Self::File => "file",
+            Self::Directory => "directory",
+            Self::GitFile => "git-file",
         }
     }
 }

@@ -912,8 +912,8 @@ relying on this additive extension API 1 feature.
 
 ## Context menus
 
-Declare `[[context_menus]]` to add up to four rows or submenus to the right-click menus of panes and
-empty workspaces:
+Declare `[[context_menus]]` to add up to four rows or submenus to the right-click menus of panes,
+empty workspaces, and sidebar files and directories.
 
 ```toml
 [[context_menus]]
@@ -935,18 +935,21 @@ entries = [
 | --- | --- | --- |
 | `name` | string | required, `[a-z0-9_-]+` |
 | `label` | string | required |
-| `on` | array of `pane`, `empty-workspace` | `["pane"]` |
+| `on` | array of `pane`, `empty-workspace`, `file`, `directory`, `git-file` | `["pane"]` |
 | `command` | local command ID | exactly one of `command` or `entries`; required with `stream` |
 | `entries` | array of `{ label, command }`, at most 64 | exactly one of `command` or `entries` |
 | `stream` | bool | `false` |
 
-Commands start in the clicked pane's directory, on the host their placement names, and receive the
-variables listed under [`[[context_menus]]`](configuration.md#context_menus) in the configuration
-reference. A command placed on the session host is not offered over the scratchpad. Users can hide a
-menu by its ID, `<extension-id>.<name>`.
+Pane commands start in the clicked pane's directory. Scratchpad pane menus omit commands placed
+on the session host. Users can hide a menu by its ID, `<extension-id>.<name>`.
 
-Check `rozi api describe` for `context-menus` before relying on this; an older `rozi` rejects the
-manifest.
+Use `file` and `directory` in Files or `git-file` in Git. Read the absolute path from `ROZI_FILE`
+and allow for deleted files in Git. The command starts in the focused pane's directory. Set
+`placement = "active-session"` on the command to offer it in remote sessions. See
+[menu variables and placement rules](configuration.md#context_menus).
+
+Check `rozi api describe` for `context-menus`. Older versions reject manifests with unknown targets.
+For file menus, set `min_rozi` to a release with the `file-context-menus` capability.
 
 ### Stream menus
 

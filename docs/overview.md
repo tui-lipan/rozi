@@ -65,6 +65,7 @@ See [Sessions](sessions.md), [Remote sessions](remote.md), [Profiles](profiles.m
 - Use independent left and right sidebars with up to three panels each to browse panes, sessions,
   files, Git changes, and coding-agent activity. Resize panels, move tabs between docks, and manage
   hidden or unavailable tabs through a searchable picker.
+- Add [right-click commands](configuration.md#context_menus) for files and directories in the sidebar.
 - Start an installed agent or saved command from the right-click menu or [Launchers tab](sidebar.md#launchers).
 - See at a glance whether each coding agent is working, blocked on your input, or finished.
 - [Preview a live pane](sidebar.md#preview-a-pane) without leaving your current workspace.

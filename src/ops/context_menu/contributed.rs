@@ -5,6 +5,7 @@ use tui_lipan::prelude::*;
 
 use crate::AppRoot;
 use crate::config::{LinkAction, MenuContent, MenuTarget, UserCommandAction};
+use crate::ops::links::{Machine, handler_machine};
 use crate::pane::id::PaneId;
 use crate::state::{ContextMenuTarget, ContributedMenu, ContributedRow, State};
 
@@ -14,19 +15,25 @@ pub(crate) const PREFIX: &str = "contributed:";
 /// characters.
 const MAX_SELECTION_BYTES: usize = 8 * 1024;
 
-fn menu_target(target: &ContextMenuTarget) -> Option<(MenuTarget, Option<PaneId>)> {
+fn menu_target(target: &ContextMenuTarget) -> Option<MenuTarget> {
     match target {
-        ContextMenuTarget::Pane { id, .. } => Some((MenuTarget::Pane, Some(*id))),
+        ContextMenuTarget::Pane { .. } => Some(MenuTarget::Pane),
         ContextMenuTarget::EmptyWorkspace(_) | ContextMenuTarget::SpatialCanvas(..) => {
-            Some((MenuTarget::EmptyWorkspace, None))
+            Some(MenuTarget::EmptyWorkspace)
         }
+        ContextMenuTarget::SidebarFile(file) => match (file.tab.as_str(), file.directory) {
+            ("files", false) => Some(MenuTarget::File),
+            ("files", true) => Some(MenuTarget::Directory),
+            ("git", false) => Some(MenuTarget::GitFile),
+            _ => None,
+        },
         _ => None,
     }
 }
 
 /// The contributed menus for `target`, as they are now.
 pub(crate) fn menus(state: &State, target: &ContextMenuTarget) -> Vec<ContributedMenu> {
-    let Some((target, pane)) = menu_target(target) else {
+    let Some(target) = menu_target(target) else {
         return Vec::new();
     };
     state
@@ -36,7 +43,7 @@ pub(crate) fn menus(state: &State, target: &ContextMenuTarget) -> Vec<Contribute
         .filter(|menu| !menu.hidden && menu.on.contains(&target))
         .filter_map(|menu| {
             let row = |label: &str, action: &LinkAction| {
-                applies(state, action, pane).then(|| ContributedRow {
+                applies(state, action, target).then(|| ContributedRow {
                     label: label.to_string(),
                     detail: None,
                     disabled: resolved(state, action).is_none(),
@@ -57,7 +64,7 @@ pub(crate) fn menus(state: &State, target: &ContextMenuTarget) -> Vec<Contribute
                 ),
                 MenuContent::Stream { command } => {
                     let action = LinkAction::Command(command.clone());
-                    let rows = if applies(state, &action, pane) {
+                    let rows = if applies(state, &action, target) {
                         crate::ops::menu_streams::visible_rows(state, &menu.id)
                             .map(|(producer, spec)| ContributedRow {
                                 label: spec.label.clone(),
@@ -95,11 +102,19 @@ fn resolved<'a>(state: &'a State, action: &'a LinkAction) -> Option<&'a UserComm
     }
 }
 
-/// Whether a row means anything on this target: `send` needs a pane to type into, and a command
-/// placed on the session's host cannot act on the scratchpad, which runs here.
-fn applies(state: &State, action: &LinkAction, pane: Option<PaneId>) -> bool {
-    if pane.is_none() && matches!(resolved(state, action), Some(UserCommandAction::Send(_))) {
+fn applies(state: &State, action: &LinkAction, target: MenuTarget) -> bool {
+    if target != MenuTarget::Pane
+        && matches!(resolved(state, action), Some(UserCommandAction::Send(_)))
+    {
         return false;
+    }
+    if target.is_file() {
+        // The scratchpad is local even with a remote session on screen. Only a local
+        // session can safely use its directory for every kind of file command.
+        let remote =
+            state.current().remote_host.is_some() || state.current().remote_target.is_some();
+        return !remote
+            || (!state.scratch_visible && handler_machine(state, action) == Machine::SessionHost);
     }
     match action {
         LinkAction::Command(id) => {
@@ -132,7 +147,7 @@ pub(crate) fn activate(
     else {
         return Update::full();
     };
-    let Some((kind, pane)) = menu_target(target) else {
+    let Some(kind) = menu_target(target) else {
         return Update::full();
     };
     let current = menus(&ctx.state, target);
@@ -142,17 +157,26 @@ pub(crate) fn activate(
     if !unchanged || row.disabled {
         return Update::full();
     }
-    run(ctx, kind, pane, row, selection)
+    run(ctx, kind, target, row, selection)
 }
 
 fn run(
     ctx: &mut Context<AppRoot>,
     kind: MenuTarget,
-    pane: Option<PaneId>,
+    target: &ContextMenuTarget,
     row: &ContributedRow,
     selection: Option<&str>,
 ) -> Update {
+    // Only a clicked pane overrides the launch directory. Trees follow focus, including
+    // its scratch/shared namespace when the two have a pane with the same id.
+    let pane = match target {
+        ContextMenuTarget::Pane { id, .. } => Some(*id),
+        _ => None,
+    };
     let mut env = environment(&ctx.state, kind, pane, row, selection);
+    if let ContextMenuTarget::SidebarFile(file) = target {
+        env.push(("ROZI_FILE".into(), file.path.to_string()));
+    }
     let action = match &row.action {
         LinkAction::Inline(action) => action.clone(),
         LinkAction::Command(id) => {
@@ -187,6 +211,11 @@ fn environment(
     row: &ContributedRow,
     selection: Option<&str>,
 ) -> Vec<(String, String)> {
+    let pane = if kind.is_file() {
+        state.focused_pane()
+    } else {
+        pane
+    };
     let source = pane.map(|id| id.to_string()).unwrap_or_default();
     let mut env: Vec<(String, String)> = [
         ("ROZI_MENU_TARGET", kind.as_str().to_string()),

@@ -58,7 +58,11 @@ pub(crate) fn context_menu_overlay(ctx: &Context<AppRoot>, menu: &ContextMenuSta
             workspace_background_menu(ctx, menu)
         }
         ContextMenuTarget::SidebarTab(id) => sidebar::tab_menu(&ctx.state, id),
-        ContextMenuTarget::SidebarFile(file) => sidebar::file_menu(&ctx.state, file),
+        ContextMenuTarget::SidebarFile(file) => {
+            let mut entries = sidebar::file_menu(&ctx.state, file);
+            entries.extend(contributed_section(&menu.contributed));
+            entries
+        }
         ContextMenuTarget::SidebarWorktree { path, .. } => sidebar::worktree_menu(&ctx.state, path),
         ContextMenuTarget::SidebarPanel(_, _) => sidebar::panel_menu(&ctx.state),
     };

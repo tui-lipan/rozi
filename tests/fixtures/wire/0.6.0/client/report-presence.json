@@ -1,0 +1,19 @@
+{
+  "type": "report-presence",
+  "focused": true,
+  "idle_ms": 1,
+  "looked_at": [
+    {
+      "pane": {
+        "session_instance": "example",
+        "pane_id": 1,
+        "generation": 1
+      },
+      "slot": {
+        "publisher": "example",
+        "id": "example"
+      },
+      "incarnation": 1
+    }
+  ]
+}

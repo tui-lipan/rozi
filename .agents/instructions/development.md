@@ -55,9 +55,10 @@ Use [ci.yml](../../.github/workflows/ci.yml) for exact flags. CI resolves with `
 - CI also tests [binary history snapshots](../../dev/terminal-engines.md) with `--features native-engine`.
   CI serializes macOS tests with `RUST_TEST_THREADS=1` to avoid PTY exhaustion. A cross-compile
   cannot verify PTY or IPC behavior.
-- Pull requests run macOS only when [the scope rule](../../tools/ci/macos_scope.py) finds a
-  platform-relevant change. Keep its neutral areas free of platform code, and start CI by hand
-  on the branch to force macOS. The required check is `test results`, not a per-platform job.
+- Pull requests skip macOS for [version-only releases](../../tools/ci/release_scope.py) or when
+  [the scope rule](../../tools/ci/macos_scope.py) finds no platform-relevant change. Keep its
+  neutral areas free of platform code. Start CI by hand on the branch to force macOS.
+  The required check is `test results`, not a per-platform job.
   [A retry workflow](../../.github/workflows/retry-runner-shortage.yml) reruns jobs that GitHub
   cancelled for lack of a runner.
 - The required `windows installer` check tests the MSI with stand-in programs. The release workflow
@@ -67,7 +68,8 @@ Use [ci.yml](../../.github/workflows/ci.yml) for exact flags. CI resolves with `
 - Regenerate control and session schemas with
   `cargo run --locked --features schema-gen --bin rozi-api-schema`. Review the generated diff
   in `docs/schema/` and `schemas/session-wire.schema.json` with the type change.
-- Exercise tag-only release steps on pull requests in [release.yml](../../.github/workflows/release.yml)
-  using fixtures such as `tests/fixtures/release-notes.md`. Keep nightly targets and ABI floors in
+- Exercise tag-only release steps on packaging pull requests in [release.yml](../../.github/workflows/release.yml)
+  using fixtures such as `tests/fixtures/release-notes.md`. Version-only PRs skip preview packaging.
+  Run the notes check on the merged commit before tagging. Keep nightly targets and ABI floors in
   sync. Preserve the `key=value` version output consumed by packaging. Treat release-health failures
   as signing or distribution issues. Follow [the release process](../../dev/release-process.md).

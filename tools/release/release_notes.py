@@ -398,37 +398,28 @@ def candidate_link(repository: str, sha: str, subject: str) -> str:
     return f"[{sha[:8]}](https://github.com/{repository}/commit/{sha})"
 
 
+def candidate(sha: str, subject: str, body: str, paths: tuple[str, ...]) -> Commit:
+    reason = exclusion_reason(subject, paths)
+    return Commit(
+        sha=sha,
+        subject=subject,
+        summary=commit_summary(body),
+        paths=paths,
+        included=reason is None,
+        exclusion_reason=reason,
+        breaking=is_breaking(subject, body),
+    )
+
+
 def collect_commits(from_commit: str, to_commit: str) -> list[Commit]:
-    shas = [
-        sha
-        for sha in git(
-            "rev-list",
-            "--reverse",
-            "--topo-order",
-            f"{from_commit}..{to_commit}",
-        ).splitlines()
-        if sha
-    ]
+    shas = git("rev-list", "--reverse", "--topo-order", f"{from_commit}..{to_commit}").splitlines()
     if not shas:
         raise ReleaseNotesError("release range contains no commits")
     commits = []
     for sha in shas:
         subject = git("show", "-s", "--format=%s", sha).strip()
         body = git("show", "-s", "--format=%b", sha)
-        summary = commit_summary(body)
-        paths = changed_paths(sha)
-        reason = exclusion_reason(subject, paths)
-        commits.append(
-            Commit(
-                sha=sha,
-                subject=subject,
-                summary=summary,
-                paths=paths,
-                included=reason is None,
-                exclusion_reason=reason,
-                breaking=is_breaking(subject, body),
-            )
-        )
+        commits.append(candidate(sha, subject, body, changed_paths(sha)))
     return commits
 
 
@@ -888,19 +879,41 @@ def package_version(revision: str) -> str:
 
 
 def check_release(arguments: argparse.Namespace) -> None:
-    """Check the notes of a pull request that prepares a release: one that changes the version."""
+    """Check the prospective squash on a PR or the actual release commit before tagging."""
     version = package_version("HEAD")
-    if version == package_version(arguments.base):
+    base = "HEAD^1" if arguments.if_version_changed else arguments.base
+    if base and version == package_version(base):
         print("the package version does not change, so this prepares no release")
         return
+    if plain_version(f"v{version}") is None:
+        raise ReleaseNotesError(f"invalid release version: {version}")
     path = Path(PREPARED_NOTES_DIR, f"{version}.md")
     if not path.is_file():
         raise ReleaseNotesError(f"version {version} needs its release notes in {path}")
-    base = git("rev-parse", "--verify", f"{arguments.base}^{{commit}}").strip()
-    from_tag, from_commit = resolve_range(arguments.repository, f"v{version}", base)
-    notes, skips = split_skips(path.read_text(encoding="utf-8"))
-    commits = [asdict(commit) for commit in collect_commits(from_commit, base)]
-    validate_coverage(release_body(notes, from_tag), commits, arguments.repository, skips)
+    head = git("rev-parse", "--verify", "HEAD").strip()
+    # GitHub's test merge contains the branch commits, which will disappear on squash.
+    # Model the one new commit from the PR fields that GitHub puts in the squash message.
+    end = git("rev-parse", "--verify", arguments.base).strip() if arguments.base else head
+    from_tag, start = resolve_range(arguments.repository, f"v{version}", end)
+    commits = [] if start == end and arguments.base else collect_commits(start, end)
+    if arguments.base:
+        if not (arguments.title and arguments.pr_number and arguments.body_file):
+            raise ReleaseNotesError("--base requires --title, --pr-number and --body-file")
+        body = Path(arguments.body_file).read_text(encoding="utf-8")
+        subject = f"{arguments.title.strip()} (#{arguments.pr_number})"
+        paths = tuple(git("diff", "--name-only", "-z", end, head).rstrip("\0").split("\0"))
+        commits.append(candidate(head, subject, body, paths))
+        if commits[-1].breaking:
+            print("The release PR itself needs a Compatibility link. If the heading only "
+                  "recaps earlier changes, move those instructions to the reviewed notes.")
+    # A local edit cannot repair a missing entry in the commit about to be tagged.
+    notes, skips = split_skips(git("show", f"{head}:{path.as_posix()}"))
+    validate_coverage(
+        release_body(notes, from_tag),
+        [asdict(commit) for commit in commits],
+        arguments.repository,
+        skips,
+    )
     print(f"{path} covers {from_tag}..v{version}")
 
 
@@ -940,7 +953,12 @@ def parser() -> argparse.ArgumentParser:
 
     check_release_parser = commands.add_parser("check-release")
     check_release_parser.add_argument("--repository", required=True)
-    check_release_parser.add_argument("--base", required=True)
+    mode = check_release_parser.add_mutually_exclusive_group()
+    mode.add_argument("--base", help="validate a prospective squash against this PR base")
+    mode.add_argument("--if-version-changed", action="store_true", help="check HEAD on a version bump")
+    check_release_parser.add_argument("--title")
+    check_release_parser.add_argument("--body-file")
+    check_release_parser.add_argument("--pr-number", type=int)
     check_release_parser.set_defaults(function=check_release)
 
     check_pr_parser = commands.add_parser("check-pr")

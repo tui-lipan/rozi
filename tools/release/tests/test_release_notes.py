@@ -513,13 +513,17 @@ class PreparedNotesTests(unittest.TestCase):
         self.git("add", ".")
         self.git("commit", "--quiet", "--allow-empty", "-m", subject)
 
-    def check(self):
+    def check(self, title="chore(release): prepare v0.2.0", body="## Summary\n\nPrepare.", merged=False):
+        Path("pr.md").write_text(body, encoding="utf-8")
         releases = [published("v0.1.0", published_at="2026-01-01T00:00:00Z")]
         with (
             mock.patch("tools.release.release_notes.github_releases", return_value=releases),
             contextlib.redirect_stdout(io.StringIO()),
         ):
-            check_release(argparse.Namespace(repository="o/r", base=self.base))
+            check_release(argparse.Namespace(
+                repository="o/r", base=None if merged else self.base,
+                title=title, body_file="pr.md", pr_number=8, if_version_changed=False,
+            ))
 
     def prepare(self, notes):
         path = Path("dev/release-notes/0.2.0.md")
@@ -540,6 +544,29 @@ class PreparedNotesTests(unittest.TestCase):
         self.prepare("## Added\n\n- One. ([#8](https://github.com/o/r/pull/8))\n")
         with self.assertRaisesRegex(ReleaseNotesError, "pull/7\\) is missing"):
             self.check()
+
+    def test_migration_recap_in_squash_body_needs_compatibility_before_merge(self):
+        # The release PR recapped earlier migrations. The tag then required its own link.
+        body = "## Summary\n\nPrepare.\n\n### Breaking changes\n\nChange the prefix."
+        self.prepare("## Added\n\n- One. ([#7](https://github.com/o/r/pull/7))\n")
+        with self.assertRaisesRegex(ReleaseNotesError, "pull/8.*missing"):
+            self.check(body=body)
+        self.git("commit", "--allow-empty", "-qm", "chore(release): prepare v0.2.0 (#8)", "-m", body)
+        with self.assertRaisesRegex(ReleaseNotesError, "pull/8.*missing"):
+            self.check(merged=True)
+
+    def test_release_pr_can_cover_its_own_breaking_change(self):
+        self.prepare("## Added\n\n- One. ([#7](https://github.com/o/r/pull/7))\n"
+                     "\n## Compatibility\n\n- Migrate. ([#8](https://github.com/o/r/pull/8))\n")
+        self.check(title="feat!: change prefix", body="### Breaking changes\n\nMigrate.")
+
+    def test_pre_tag_check_uses_only_committed_notes(self):
+        self.prepare("")
+        Path("dev/release-notes/0.2.0.md").write_text(
+            "## Added\n\n- One. ([#7](https://github.com/o/r/pull/7))\n", encoding="utf-8"
+        )
+        with self.assertRaisesRegex(ReleaseNotesError, "pull/7.*missing"):
+            self.check(merged=True)
 
     def test_accepts_notes_that_cover_the_range(self):
         self.prepare("## Added\n\n- One. ([#7](https://github.com/o/r/pull/7))\n")

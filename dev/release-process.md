@@ -6,6 +6,8 @@ when a release fails. Installation and update behavior for users is in
 [Installation](../docs/installation.md). When this page and `.github/workflows/release.yml` disagree, the
 workflow is the source of truth.
 
+See [release timing](release-timing.md) for the 0.6.1 investigation and how to measure the next release.
+
 ## Prerequisites
 
 A release maintainer needs:
@@ -107,10 +109,14 @@ repository intentionally has no `CHANGELOG.md`; do not recreate one or add per-P
    ```
 
 8. Open a pull request titled `chore(release): prepare v<version>` with the version, the wire corpus
-   and the notes. The required PR description check fails when the notes miss a change on `master`.
+   and the notes. Keep migration recaps in the notes. A nonempty `### Breaking changes` heading
+   in the PR body marks the release commit itself as breaking and requires its own Compatibility
+   link. The required PR description check covers `master` and the proposed squash title and body.
    If something else merges first, update the branch and add its entry.
-9. Squash-merge it and wait for the CI run on `master`, which covers Linux, macOS, and Windows. The
-   release is gated on that run for the exact commit you tag, not on the pull request's CI.
+9. Squash-merge it and wait for the CI run on `master`, which covers Linux, macOS, and Windows.
+   On a version bump CI validates the actual squash message against the notes before running
+   the platform matrix. A failure here can still be fixed before creating a tag. The release
+   requires a successful run on the exact commit you tag.
 
 ### How the draft is written
 
@@ -118,8 +124,8 @@ repository intentionally has no `CHANGELOG.md`; do not recreate one or add per-P
 paths to the reviewed OpenCode command in `.opencode/commands/changelog.md`. Rosie writes the notes
 with `openai/gpt-6-luna`, without reading diffs. Obvious isolated CI, test, documentation, and
 release-metadata commits are dropped conservatively; every other commit remains evidence, even with
-a `refactor`, `perf`, or `chore` prefix. Rosie corrects a draft that fails validation up to three
-times.
+a `refactor`, `perf`, or `chore` prefix. Rosie can read the last rejected draft and repair it
+up to three times. The workflow uploads only the requested version after validation.
 
 ## Tag and run the workflow
 
@@ -127,9 +133,11 @@ Create and push an annotated `v<version>` tag on the reviewed release commit. Th
 you if the tag and `Cargo.toml` disagree:
 
 ```bash
+set -eu
 VERSION=0.2.0
 test "$(cargo metadata --locked --no-deps --format-version 1 |
   python3 -c 'import json,sys; print(json.load(sys.stdin)["packages"][0]["version"])')" = "$VERSION"
+python3 tools/release/release_notes.py check-release --repository tui-lipan/rozi
 git tag -a "v$VERSION" -m "rozi $VERSION"
 git push origin "v$VERSION"
 ```
@@ -141,10 +149,14 @@ the tag, the commit, the completed package jobs, and the selected key ID.
 
 Other runs of the Release workflow never sign or publish:
 
-- A pull request that changes release infrastructure, `Cargo.toml`, or `Cargo.lock` packages every
-  target and checks the release scripts, and leaves tests to CI, which runs them on the same commit.
-  Every payload embeds `tests/fixtures/release-notes.md` and runs the same smoke test a tag does.
-- A manual run does the same.
+- A release PR limited to package version edits in both manifests and locks, reviewed notes and
+  versioned wire fixtures runs the script and note checks plus Linux and Windows CI. It skips
+  preview packaging. [The scope check](../tools/ci/release_scope.py) compares the full Cargo
+  files against the expected version replacements. A dependency, feature or source edit keeps
+  the full preview when the workflow is triggered.
+- Other matching PRs and manual runs package the CLI targets and native installers. Each CLI
+  embeds `tests/fixtures/release-notes.md` and runs the same smoke test a tag does. Linux desktop
+  archives build only on release tags. Use a manual run to force a preview.
 - Ordinary pull requests skip the Release workflow and rely on CI.
 
 ### Tag from the GitHub website
@@ -176,7 +188,10 @@ stable release before the signing workflow completes.
 4. **Tests.** None run on the tag. The source check already requires the master CI run for the exact
    commit, which ran `cargo test --locked --no-fail-fast` and compiled every target on Linux, macOS,
    and Windows.
-5. **Packaging.** Release archives build for Linux x86-64 and ARM64, macOS x86-64 and ARM64, and
+5. **Packaging.** CLI and desktop builds start together. The Windows CLI build compiles both
+   launchers in the same Cargo invocation. Installer jobs download the matching archives and
+   binaries from this run only, check both versions, then package and test the installers.
+   Release archives build for Linux x86-64 and ARM64, macOS x86-64 and ARM64, and
    Windows x86-64. Linux payloads build in pinned manylinux 2.28 containers, and the workflow rejects
    binaries whose ELF version requirements exceed `GLIBC_2.28`; macOS payloads must target macOS
    13.0. Each payload embeds the accepted notes through `ROZI_RELEASE_NOTES` and `build.rs` for its
@@ -303,12 +318,7 @@ see [the site's deploy notes](../docs/.vitepress/README.md#deploy-cloudflare-wor
    SMOKE_DIR="target/release-smoke/$VERSION"
    mkdir -p "$SMOKE_DIR"
    gh release download "v$VERSION" --dir "$SMOKE_DIR"
-   relswap verify \
-     --name rozi \
-     --manifest "$SMOKE_DIR/rozi-release.json" \
-     --signatures "$SMOKE_DIR/rozi-release.signatures.json" \
-     --keys release-keys.json \
-     --artifacts-dir "$SMOKE_DIR"
+   tools/release/verify-download.sh "$SMOKE_DIR"
    ```
 
 2. On a disposable host for each supported platform family, install the exact version with the
@@ -391,9 +401,9 @@ accept:
   draft that becomes "latest" is a user-visible outage. The rolling `nightly` prerelease is one
   wrong click away.
 - `relswap trust-check` passes against the committed `release-keys.json`.
-- `relswap verify` accepts the manifest, the signature, and every archive as currently published —
-  the same check the updater runs on what a user downloads today.
-- The manifest version matches the tag, and more than 90 days of validity remain.
+- `tools/release/verify-download.sh` runs `relswap verify` separately for the CLI and desktop,
+  checking each signed manifest against the corresponding archives.
+- Both manifest versions match the tag, and each has at least 90 days of validity left.
 
 A failure is not an emergency, because the 90-day threshold leaves a full quarter to act, but it is
 real release work. Cut a release, or re-sign the current version with a fresh expiry, and confirm

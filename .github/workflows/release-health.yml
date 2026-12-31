@@ -62,12 +62,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName 2>/dev/null || true)"
-          if [[ -z "$tag" ]]; then
-            echo "No published release yet; nothing to verify." >> "$GITHUB_STEP_SUMMARY"
-            printf 'found=false\n' >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          tag="$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)"
           [[ "$tag" == v* ]] || {
             echo "/releases/latest resolves to \`$tag\`, which is not a v-prefixed release tag." \
               "Every installer rejects this, and \`rozi update\` reads its metadata from here." \
@@ -82,16 +77,15 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
       - name: Download the published assets
-        if: steps.latest.outputs.found == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.latest.outputs.tag }}
         shell: bash
-        run: gh release download "${{ steps.latest.outputs.tag }}" --repo "$GITHUB_REPOSITORY" --dir dist
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir dist
 
       # Fails closed on an empty or malformed trust store, which is the one way this repository can
       # ship binaries that verify nothing at all.
       - name: Check the committed trust store
-        if: steps.latest.outputs.found == 'true'
         shell: bash
         run: relswap trust-check --keys release-keys.json
 
@@ -100,23 +94,16 @@ jobs:
       # bytes, then every archive's hash against that manifest - run against the bytes a user would
       # actually download today, not against the bytes that were signed at release time.
       - name: Verify the published release against the committed keys
-        if: steps.latest.outputs.found == 'true'
         shell: bash
-        run: |
-          set -euo pipefail
-          relswap verify \
-            --name rozi \
-            --manifest dist/rozi-release.json \
-            --signatures dist/rozi-release.signatures.json \
-            --keys release-keys.json \
-            --artifacts-dir dist
+        run: tools/release/verify-download.sh dist
 
-      - name: Check the manifest version and expiry runway
-        if: steps.latest.outputs.found == 'true'
+      - name: Check both manifest versions and expiry dates
+        env:
+          VERSION: ${{ steps.latest.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
-          python3 - "${{ steps.latest.outputs.version }}" "$EXPIRY_FAIL_DAYS" <<'PY'
+          python3 - "$VERSION" "$EXPIRY_FAIL_DAYS" <<'PY'
           import json
           import os
           import sys
@@ -124,35 +111,36 @@ jobs:
           from pathlib import Path
 
           expected_version, fail_days = sys.argv[1], float(sys.argv[2])
-          manifest = json.loads(Path("dist/rozi-release.json").read_text(encoding="utf-8"))
+          for app in ("rozi", "rozi-desktop"):
+              manifest = json.loads(Path(f"dist/{app}-release.json").read_text(encoding="utf-8"))
 
-          # The tag and the signed manifest must describe the same release. relswap already refuses
-          # a manifest whose version differs from the URL it resolved from, so a mismatch here
-          # means the published assets and the tag have diverged.
-          if manifest["version"] != expected_version:
-              raise SystemExit(
-                  f"published manifest is version {manifest['version']}, "
-                  f"but the latest tag is v{expected_version}"
-              )
+              # The tag and the signed manifest must describe the same release. relswap already refuses
+              # a manifest whose version differs from the URL it resolved from, so a mismatch here
+              # means the published assets and the tag have diverged.
+              if manifest["version"] != expected_version:
+                  raise SystemExit(
+                      f"published {app} manifest is version {manifest['version']}, "
+                      f"but the latest tag is v{expected_version}"
+                  )
 
-          expires_at = datetime.fromisoformat(manifest["expires_at"].replace("Z", "+00:00"))
-          remaining = (expires_at - datetime.now(timezone.utc)).total_seconds() / 86400
-          line = (
-              f"rozi v{expected_version} manifest expires {manifest['expires_at']} "
-              f"({remaining:.0f} days left)"
-          )
-          print(line)
-          summary = os.environ.get("GITHUB_STEP_SUMMARY")
-          if summary:
-              with open(summary, "a", encoding="utf-8") as out:
-                  out.write(line + "\n")
-          if remaining < fail_days:
-              raise SystemExit(
-                  f"less than {fail_days:.0f} days of manifest validity remain. Every client "
-                  "refuses an expired manifest, so `rozi update` and the startup update check "
-                  "will start failing for everyone once it lapses. Cut a release, or re-sign this "
-                  "version with a new expiry."
+              expires_at = datetime.fromisoformat(manifest["expires_at"].replace("Z", "+00:00"))
+              remaining = (expires_at - datetime.now(timezone.utc)).total_seconds() / 86400
+              line = (
+                  f"{app} v{expected_version} manifest expires {manifest['expires_at']} "
+                  f"({remaining:.0f} days left)"
               )
+              print(line)
+              summary = os.environ.get("GITHUB_STEP_SUMMARY")
+              if summary:
+                  with open(summary, "a", encoding="utf-8") as out:
+                      out.write(line + "\n")
+              if remaining < fail_days:
+                  raise SystemExit(
+                      f"less than {fail_days:.0f} days of manifest validity remain. Every client "
+                      "refuses an expired manifest, so `rozi update` and the startup update check "
+                      "will start failing for everyone once it lapses. Cut a release, or re-sign this "
+                      "version with a new expiry."
+                  )
           PY
 
   # Sibling of the asset check above, not a step inside it: verifying the published manifest must

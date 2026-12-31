@@ -9,6 +9,12 @@ cd "$(dirname "$0")/../.."
 
 version="${1:?usage: tools/release/draft-notes.sh <version> [commit]}"
 commit="${2:-HEAD}"
+for path in release-notes-input.md release-notes.md; do
+  if [[ -e "$path" || -L "$path" ]]; then
+    echo "move the existing $path before drafting release notes" >&2
+    exit 1
+  fi
+done
 work="$(mktemp -d)"
 trap 'rm -rf "$work" release-notes-input.md release-notes.md' EXIT
 
@@ -19,8 +25,7 @@ python3 tools/release/release_notes.py prepare \
   --input release-notes-input.md \
   --metadata "$work/range.json"
 
-# The dedicated config permits reading release-notes-input.md and writing release-notes.md; every
-# other operation is denied.
+# The writer may read its input and revise its own draft. Only the draft is writable.
 export OPENCODE_CONFIG="$PWD/.opencode/release-notes.json"
 export OPENCODE_DISABLE_AUTOUPDATE=true
 
@@ -37,7 +42,6 @@ prompt="${prompt%\$ARGUMENTS}"
 # error) spends an attempt and backs off, keeping the last validator feedback.
 feedback=""
 for attempt in 1 2 3 4; do
-  rm -f release-notes.md
   if ! env -u GH_TOKEN -u GITHUB_TOKEN opencode run --standalone --title "Release notes" \
     --agent rosie --model "$model" "$prompt$feedback" < /dev/null; then
     echo "attempt $attempt: the writer exited with an error" >&2

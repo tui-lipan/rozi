@@ -4091,9 +4091,17 @@ interval = 5
                 Vec::new(),
             )
         };
-        let defaults = load("");
+        let mut defaults = load("");
         assert!(defaults.warnings.is_empty(), "{:?}", defaults.warnings);
+        let (generations, _) =
+            crate::config::reconcile_generations(None, &mut defaults.config, &Default::default());
         let bar = defaults.config.workbar;
+        for segment in &bar.extension_segments {
+            assert!(segment.env.contains(&(
+                crate::config::GENERATION_ENV.to_string(),
+                generations["tools"].clone()
+            )));
+        }
         assert_eq!(bar.right.len(), 4);
         assert_eq!(bar.right[0].color, Some(BadgeColor::Info));
         assert_eq!(
@@ -4146,7 +4154,7 @@ api = 1
 value = 1
 [[workbar_segments]]
 name = "count"
-command = 'test -d "$ROZI_EXTENSION_STATE_DIR" && echo "$ROZI_EXTENSION $ROZI_EXTENSION_CONFIG"'
+command = 'test -d "$ROZI_EXTENSION_STATE_DIR" && echo "$ROZI_EXTENSION $ROZI_EXTENSION_CONFIG $ROZI_SOCKET $ROZI_BIN ${{ROZI_SESSION_NAME-unset}}"'
 "#
                     ),
                 )
@@ -4166,6 +4174,10 @@ command = 'test -d "$ROZI_EXTENSION_STATE_DIR" && echo "$ROZI_EXTENSION $ROZI_EX
                 assert!(std::time::Instant::now() < deadline);
                 std::thread::yield_now();
             }
+            let socket = temp.path().join("client.sock");
+            let binary = crate::platform::paths::current_binary().unwrap();
+            backend.state_mut().control_socket_path = Some(socket.clone());
+            backend.state_mut().current_mut().session_name = Some("active".into());
             backend.state_mut().config.workbar = loaded.config.workbar;
             let epoch = backend.state().workbar.command_epoch;
             for (command, _) in backend.state().config.workbar.command_specs() {
@@ -4185,11 +4197,19 @@ command = 'test -d "$ROZI_EXTENSION_STATE_DIR" && echo "$ROZI_EXTENSION $ROZI_EX
             let output = &state.workbar.command_output;
             assert_eq!(
                 output[&WorkbarCommand::Extension("first.count".into())],
-                r#"first {"value":1}"#
+                format!(
+                    r#"first {{"value":1}} {} {} unset"#,
+                    socket.display(),
+                    binary.display()
+                )
             );
             assert_eq!(
                 output[&WorkbarCommand::Extension("second.count".into())],
-                r#"second {"value":2}"#
+                format!(
+                    r#"second {{"value":2}} {} {} unset"#,
+                    socket.display(),
+                    binary.display()
+                )
             );
             state.workbar.reconcile(&state.config.workbar);
             assert!(state.workbar.command_output.is_empty());

@@ -93,6 +93,10 @@ where
     A: AsRef<std::ffi::OsStr>,
 {
     let mut command = std::process::Command::new(program);
+    // Extension polls only get a session name when explicitly scoped to one by the caller.
+    if env.iter().any(|(key, _)| key == "ROZI_EXTENSION") {
+        command.env_remove(crate::config::SESSION_NAME_ENV);
+    }
     command
         .args(args)
         .env_remove(crate::pane::TERMINAL_MARKER_ENV)

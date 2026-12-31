@@ -930,8 +930,10 @@ color = "info"
 | `interval` | seconds, at least 5 | `60` |
 | `color` | [workbar color role](configuration.md#workbar) | `neutral` |
 
-rozi runs the command on the client through `command_shell`, in the client's own directory,
-with the same extension variables as a command tab. Quote paths containing `{extension_dir}`.
+rozi runs the command through `command_shell` in the client's own directory. It receives the
+[extension environment](#runtime-environment), including `ROZI_BIN` and `ROZI_SOCKET` when
+available. Quote paths containing `{extension_dir}`. Switching sessions leaves the current value
+and refresh schedule in place.
 Each run has 5 seconds and a 64 KiB capture limit per stream. Only the first line of stdout
 appears. A blank first line, failure or timeout hides the segment. Reloading or disabling the
 extension clears the old value and stops its polls.
@@ -1076,9 +1078,9 @@ the [link context](configuration.md#links-handlers), for both client and placed 
 Ordinary `run` and `popup` commands and services do not receive these variables automatically.
 
 `ROZI_SESSION_NAME` holds the name of the session a process works for. Client `exec` commands, link
-handlers, command tabs and workbar segments receive the session on screen, and an `active-session` or
+handlers, and command tabs receive the session on screen, and an `active-session` or
 `each-session` contribution receives its own session. It is empty when no session is attached.
-Services that run on the client and `each-host` services serve no single session and do not
+Workbar segments, client services and `each-host` services serve no single session and do not
 receive it. Renaming a session restarts its `active-session` and `each-session` services with
 the updated name.
 

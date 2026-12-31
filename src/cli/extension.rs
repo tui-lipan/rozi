@@ -515,6 +515,12 @@ pub(super) fn format_extensions_text(
                 out.push('\n');
             }
         }
+        if !extension.workbar_segments.is_empty() {
+            out.push_str("  workbar segments\n");
+            for id in &extension.workbar_segments {
+                out.push_str(&format!("    {id}\n"));
+            }
+        }
         if !extension.context_menus.is_empty() {
             out.push_str("  context menus\n");
             for id in &extension.context_menus {

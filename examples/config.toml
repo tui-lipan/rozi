@@ -626,6 +626,9 @@
 #left = ["title", "workspaces"]
 #center = []
 #right = ["location", "session"]
+# Extension segments start on the right. Move one by listing its ID, such as "docker.running",
+# in a section, or hide it and stop polling by adding its ID to hidden_segments.
+#hidden_segments = []
 # strftime format, read only by a clock segment. A clock enables a once-a-second repaint;
 # without one the workbar never wakes an idle app.
 #clock_format = "%H:%M"

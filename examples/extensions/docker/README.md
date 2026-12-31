@@ -17,7 +17,7 @@ shell open a focused pane; the shell action runs `sh` inside the container.
 
 ## Prerequisites
 
-- Rozi with extension API 1;
+- rozi with extension API 1 and `extension-bar-segments` in `rozi api describe`;
 - Python 3 available as `python`, with no third-party packages;
 - the Docker CLI;
 - a reachable Docker daemon and permission for the current user to use it.
@@ -35,6 +35,10 @@ rozi extensions install --link ./docker
 rozi run-action reload-extensions
 rozi extensions list --verbose
 ```
+
+The workbar shows the running container count once a minute. It stays empty when no containers
+are running or Docker is unavailable. To stop polling, set `hidden_segments = ["docker.running"]`
+under `[workbar]`.
 
 ## Manual flow
 

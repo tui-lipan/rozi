@@ -3126,6 +3126,22 @@ impl Config {
 /// Default refresh interval for a `command:` workbar segment that doesn't specify one.
 pub const DEFAULT_WORKBAR_COMMAND_INTERVAL_SECS: u64 = 60;
 
+/// A shell command and a contributed segment with the same spelling must poll independently.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub enum WorkbarCommand {
+    Shell(String),
+    Extension(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ExtensionWorkbarSegment {
+    pub id: String,
+    pub command: String,
+    pub interval_secs: u64,
+    pub color: Option<BadgeColor>,
+    pub env: Vec<(String, String)>,
+}
+
 /// One segment of the configurable workbar. `Workspaces` is the workspace tab strip;
 /// `Location` identifies the active remote host or retained remote count; `Session` is the live
 /// attach-connection badge (invisible until attached to a named session);
@@ -3141,7 +3157,10 @@ pub enum WorkbarSegment {
     Layout,
     Activity,
     Text(String),
-    Command { command: String, interval_secs: u64 },
+    Command {
+        command: WorkbarCommand,
+        interval_secs: u64,
+    },
 }
 
 impl WorkbarSegment {
@@ -3173,12 +3192,12 @@ impl WorkbarSegment {
             && let Ok(interval_secs) = secs.trim().parse::<u64>()
         {
             return Self::Command {
-                command: command.to_string(),
+                command: WorkbarCommand::Shell(command.to_string()),
                 interval_secs: interval_secs.max(1),
             };
         }
         Self::Command {
-            command: rest.to_string(),
+            command: WorkbarCommand::Shell(rest.to_string()),
             interval_secs: DEFAULT_WORKBAR_COMMAND_INTERVAL_SECS,
         }
     }
@@ -3281,6 +3300,7 @@ pub struct WorkbarConfig {
     /// Segments pinned to the true center of the workbar.
     pub center: Vec<WorkbarItem>,
     pub right: Vec<WorkbarItem>,
+    pub(crate) extension_segments: Vec<ExtensionWorkbarSegment>,
     pub clock_format: String,
     pub alert: WorkbarAlertConfig,
 }
@@ -3331,6 +3351,7 @@ impl Default for WorkbarConfig {
             ],
             clock_format: "%H:%M".to_string(),
             alert: WorkbarAlertConfig::default(),
+            extension_segments: Vec::new(),
         }
     }
 }
@@ -3349,8 +3370,8 @@ impl WorkbarConfig {
     }
 
     /// Unique `(command, interval_secs)` pairs across all workbar sections, one scheduled run per
-    /// distinct command string even if it appears in multiple segments.
-    pub fn command_specs(&self) -> Vec<(String, u64)> {
+    /// distinct shell command or extension id, even when placed more than once.
+    pub fn command_specs(&self) -> Vec<(WorkbarCommand, u64)> {
         let mut seen = std::collections::HashSet::new();
         self.all_items()
             .filter_map(|item| match &item.segment {
@@ -3680,14 +3701,14 @@ mod tests {
         assert_eq!(
             WorkbarSegment::parse("command:uptime -p"),
             Some(WorkbarSegment::Command {
-                command: "uptime -p".to_string(),
+                command: WorkbarCommand::Shell("uptime -p".to_string()),
                 interval_secs: DEFAULT_WORKBAR_COMMAND_INTERVAL_SECS,
             })
         );
         assert_eq!(
             WorkbarSegment::parse("command:5:uptime -p"),
             Some(WorkbarSegment::Command {
-                command: "uptime -p".to_string(),
+                command: WorkbarCommand::Shell("uptime -p".to_string()),
                 interval_secs: 5,
             })
         );
@@ -3696,7 +3717,7 @@ mod tests {
         assert_eq!(
             WorkbarSegment::parse("command:echo 12:34"),
             Some(WorkbarSegment::Command {
-                command: "echo 12:34".to_string(),
+                command: WorkbarCommand::Shell("echo 12:34".to_string()),
                 interval_secs: DEFAULT_WORKBAR_COMMAND_INTERVAL_SECS,
             })
         );
@@ -3706,25 +3727,28 @@ mod tests {
     fn workbar_config_command_specs_dedups_by_command_string() {
         let mut workbar = WorkbarConfig::default();
         workbar.left.push(WorkbarItem::new(WorkbarSegment::Command {
-            command: "uptime -p".to_string(),
+            command: WorkbarCommand::Shell("uptime -p".to_string()),
             interval_secs: 10,
         }));
         workbar
             .right
             .push(WorkbarItem::new(WorkbarSegment::Command {
-                command: "uptime -p".to_string(),
+                command: WorkbarCommand::Shell("uptime -p".to_string()),
                 interval_secs: 30,
             }));
         workbar
             .right
             .push(WorkbarItem::new(WorkbarSegment::Command {
-                command: "whoami".to_string(),
+                command: WorkbarCommand::Shell("whoami".to_string()),
                 interval_secs: 5,
             }));
         let specs = workbar.command_specs();
         assert_eq!(
             specs,
-            vec![("uptime -p".to_string(), 10), ("whoami".to_string(), 5),]
+            vec![
+                (WorkbarCommand::Shell("uptime -p".to_string()), 10),
+                (WorkbarCommand::Shell("whoami".to_string()), 5),
+            ]
         );
     }
 }

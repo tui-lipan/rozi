@@ -879,6 +879,9 @@ fn segment_label(ctx: &Context<AppRoot>, segment: &WorkbarSegment) -> Option<Str
                 .get(command)
                 .map(String::as_str)
                 .unwrap_or("");
+            if output.is_empty() && matches!(command, crate::config::WorkbarCommand::Extension(_)) {
+                return None;
+            }
             Some(format!(" {output} "))
         }
         WorkbarSegment::Workspaces => None,

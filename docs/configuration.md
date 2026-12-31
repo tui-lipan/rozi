@@ -957,6 +957,7 @@ rozi never inserts a selected path into a command string. See [Sidebar files](si
 | `left` | segment array | `["title", "workspaces"]` | Segments on the left, in order. |
 | `center` | segment array | `[]` | Segments pinned to the middle of the workbar. They stay centered whatever the width of `left` and `right`. |
 | `right` | segment array | `["location", "session"]` | Segments on the right, in order. |
+| `hidden_segments` | string array | `[]` | Extension segment IDs to hide and stop polling, even when listed in a section. |
 | `clock_format` | string | `"%H:%M"` | A valid strftime format. Invalid formats are ignored. |
 
 A segment is a name string or a table `{ segment = "…", color = "…", priority = 200 }`.
@@ -969,6 +970,12 @@ The color and priority fields are optional. Colors are `accent`,
 | `text:<literal>` | Fixed text. It may use `{host}`, `{workspace}`, `{layout}`, and `{session}`. |
 | `command:<shell command>` | The command's output, refreshed every 60 seconds. |
 | `command:<interval seconds>:<shell command>` | The command's output, refreshed at the given interval (minimum 1 second). |
+| `<extension-id>.<name>` | The first line from an [extension command](writing-extensions.md#workbar-segments), such as `docker.running`. |
+
+Extension segments appear at the start of `right`. To move one, put its ID in `left`, `center` or
+`right`. For example, `center = [{ segment = "docker.running", color = "success", priority = 90 }]`
+overrides its color and priority. Repeating an ID shares one poll. rozi skips IDs from unloaded
+extensions. Find the IDs with `rozi extensions list --verbose`.
 
 When a section runs out of space, badges disappear whole in retention-priority order.
 Higher priorities stay visible longer; ties keep earlier configured segments. Set `priority`
@@ -985,7 +992,7 @@ its lower-priority items disappear too.
 | `layout` | `100` |
 | `location` | `80` |
 | `clock` | `60` |
-| `text:…`, `command:…` | `50` |
+| `text:…`, `command:…`, extension segments | `50` |
 | `title` | `20` |
 
 Workspace tabs shrink to a scrolling strip before disappearing. Use the wheel or click `❮` and

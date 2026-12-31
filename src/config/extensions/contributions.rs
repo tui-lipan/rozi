@@ -13,6 +13,7 @@ pub(crate) struct ExtensionContributions {
     pub(crate) commands: Vec<NamedCommand>,
     pub(crate) link_handlers: Vec<crate::config::LinkHandler>,
     pub(crate) context_menus: Vec<crate::config::MenuContribution>,
+    pub(crate) workbar_segments: Vec<crate::config::ExtensionWorkbarSegment>,
     pub(crate) services: Vec<ServiceConfig>,
     pub(crate) agents: Vec<crate::agent_detection::AgentDefinition>,
     pub(crate) sidebar_tabs: Vec<SidebarTab>,
@@ -43,6 +44,7 @@ pub(super) fn build(
     let mut commands = Vec::new();
     let mut link_handlers = Vec::new();
     let mut context_menus = Vec::new();
+    let mut workbar_segments = Vec::new();
     let mut services = Vec::new();
     let mut agents = Vec::new();
     let mut sidebar_tabs = Vec::new();
@@ -90,6 +92,10 @@ pub(super) fn build(
                 }
                 std::sync::Arc::new(placed)
             });
+            for mut segment in extension.workbar_segments {
+                segment.env.push((SETTINGS_ENV.to_string(), value.clone()));
+                workbar_segments.push(segment);
+            }
             let mut extension_tabs = extension.sidebar_tabs;
             for tab in &mut extension_tabs {
                 if let SidebarTab::Launcher { env, .. } | SidebarTab::Command { env, .. } = tab {
@@ -168,6 +174,7 @@ pub(super) fn build(
         commands,
         link_handlers,
         context_menus,
+        workbar_segments,
         services,
         agents,
         sidebar_tabs,

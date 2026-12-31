@@ -149,6 +149,7 @@ pub struct ExtensionInfo {
     pub link_handlers: Vec<ExtensionLinkHandlerDiagnostic>,
     /// Public ids of the right-click menus this extension contributes.
     pub context_menus: Vec<String>,
+    pub workbar_segments: Vec<String>,
     /// Public ids of the agent definitions this extension contributes.
     pub agents: Vec<String>,
     /// Namespaced ids of the sidebar tabs this extension contributes.
@@ -289,6 +290,7 @@ pub(crate) struct DiscoveredExtension {
     pub(crate) actions: Vec<ExtensionAction>,
     link_handlers: Vec<super::LinkHandler>,
     context_menus: Vec<super::MenuContribution>,
+    workbar_segments: Vec<super::ExtensionWorkbarSegment>,
     services: Vec<ServiceConfig>,
     agents: Vec<crate::agent_detection::AgentDefinition>,
     sidebar_tabs: Vec<super::schema::SidebarTab>,
@@ -478,6 +480,7 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
         commands: Vec::new(),
         link_handlers: Vec::new(),
         context_menus: Vec::new(),
+        workbar_segments: Vec::new(),
         services: Vec::new(),
         agents: Vec::new(),
         sidebar_tabs: Vec::new(),
@@ -510,6 +513,7 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
                 actions: Vec::new(),
                 link_handlers: Vec::new(),
                 context_menus: Vec::new(),
+                workbar_segments: Vec::new(),
                 services: Vec::new(),
                 agents: Vec::new(),
                 sidebar_tabs: Vec::new(),
@@ -533,6 +537,7 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
                 actions: Vec::new(),
                 link_handlers: Vec::new(),
                 context_menus: Vec::new(),
+                workbar_segments: Vec::new(),
                 services: Vec::new(),
                 agents: Vec::new(),
                 sidebar_tabs: Vec::new(),
@@ -557,6 +562,7 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
                 actions: Vec::new(),
                 link_handlers: Vec::new(),
                 context_menus: Vec::new(),
+                workbar_segments: Vec::new(),
                 services: Vec::new(),
                 agents: Vec::new(),
                 sidebar_tabs: Vec::new(),
@@ -707,6 +713,13 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
             &mut context_menus,
         );
     }
+    let mut workbar_segments = validation::workbar_segments(
+        manifest.workbar_segments,
+        &validation_id,
+        &extension_dir,
+        &command_env,
+        &mut info,
+    );
     let declared_settings = settings::declared(manifest.settings, &mut info.errors);
     let mut sidebar_tab_settings = BTreeMap::new();
     info.settings = settings::defaults(&declared_settings);
@@ -846,6 +859,7 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
         info.commands.clear();
         info.link_handlers.clear();
         info.context_menus.clear();
+        info.workbar_segments.clear();
         info.services.clear();
         info.agents.clear();
         info.sidebar_tabs.clear();
@@ -904,6 +918,7 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
         commands.clear();
         link_handlers.clear();
         context_menus.clear();
+        workbar_segments.clear();
         services.clear();
         agents.clear();
         sidebar_tabs.clear();
@@ -927,6 +942,7 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
                         || placed.commands.contains_key(&command.id)
                 });
                 services.clear();
+                workbar_segments.clear();
                 sidebar_tabs.retain(|tab| match tab {
                     super::schema::SidebarTab::Command { name, .. } => {
                         placed.tabs.contains_key(name)
@@ -961,6 +977,7 @@ fn build_candidate(directory: &Path) -> DiscoveredExtension {
         actions,
         link_handlers,
         context_menus,
+        workbar_segments,
         services,
         agents,
         sidebar_tabs,
@@ -2202,6 +2219,41 @@ mod tests {
     }
 
     #[test]
+    fn invalid_workbar_segments_reject_the_whole_extension() {
+        let temp = tempfile::tempdir().unwrap();
+        let base = format!(
+            "{}[[workbar_segments]]\nname='one'\ncommand='true'\n",
+            manifest("tools", "1")
+        );
+        for invalid in [
+            "name='Two'\ncommand='true'",
+            "name='one'\ncommand='true'",
+            "name='two'\ncommand=' '",
+            "name='two'\ncommand='true'\ninterval=4",
+            "name='two'\ncommand='true'\ncolor='blue'",
+            "name='two'\ncommand='true'\nplacement='client'",
+            "name='two'\ncommand='true'\n[[workbar_segments]]\nname='three'\ncommand='true'",
+        ] {
+            write_manifest(
+                temp.path(),
+                "tools",
+                &format!("{base}[[workbar_segments]]\n{invalid}"),
+            );
+            let scan = scan_extensions_in(temp.path());
+            assert_eq!(
+                scan.entries()[0].status,
+                ExtensionStatus::Invalid,
+                "{invalid}"
+            );
+            assert!(
+                scan.into_contributions(&[], &Default::default())
+                    .workbar_segments
+                    .is_empty()
+            );
+        }
+    }
+
+    #[test]
     fn sidebar_tabs_are_namespaced_and_contributed_like_commands() {
         let temp = tempfile::tempdir().unwrap();
         write_manifest(
@@ -2470,8 +2522,13 @@ mod tests {
                 "settings",
                 "sidebar_presets",
                 "sidebar_tabs",
-                "suggested_keybindings"
+                "suggested_keybindings",
+                "workbar_segments"
             ]
+        );
+        assert_eq!(
+            keys(&properties["workbar_segments"]["items"]["properties"]),
+            ["color", "command", "interval", "name"]
         );
         assert_eq!(
             keys(&properties["extension"]["properties"]),

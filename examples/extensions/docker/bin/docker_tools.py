@@ -388,6 +388,15 @@ def main() -> int:
         print("docker extension must be launched by Rozi", file=sys.stderr)
         return 2
     mode = sys.argv[1] if len(sys.argv) > 1 else "containers"
+    if mode == "count":
+        try:
+            ids = docker("container", "ls", "--filter", "status=running", "--quiet").stdout
+        except DockerError:
+            return 1
+        count = len(ids.split())
+        if count:
+            print(f"Docker {count}")
+        return 0
     if mode != "containers":
         print(f"unknown mode: {mode}", file=sys.stderr)
         return 2

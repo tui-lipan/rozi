@@ -31,8 +31,7 @@ def main():
 
     # Start long suites first. Leave the library's thousands of cases to libtest's default
     # parallelism and limit the number of process-heavy integration cases running together.
-    first = {
-        "rozi",
+    long_suites = {
         "session_suite",
         "session_actions_e2e",
         "extension_runtime_remote_e2e",
@@ -47,16 +46,23 @@ def main():
         command = [item["executable"]]
         if "test" in item["target"]["kind"]:
             command.extend(["--test-threads", str(min(5, cpus))])
-        tests.append((item["target"]["name"], command))
+        name = item["target"]["name"]
+        if "lib" in item["target"]["kind"]:
+            priority = 0
+        elif name in long_suites:
+            priority = 1
+        else:
+            priority = 2
+        tests.append((priority, name, command))
     if not tests:
         sys.exit("Cargo reported no test binaries")
 
-    tests.sort(key=lambda test: test[0] not in first)
+    tests.append((2, "doctests", [*cargo, "--doc"]))
     failed = False
     with ThreadPoolExecutor(max_workers=min(6, cpus)) as pool:
         jobs = [
             pool.submit(subprocess.run, command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-            for _, command in tests
+            for _, _, command in sorted(tests)
         ]
         for job in as_completed(jobs):
             result = job.result()
@@ -66,7 +72,7 @@ def main():
                 print(f"{result.args[0]} exited with {result.returncode}", file=sys.stderr)
                 failed = True
 
-    return subprocess.call([*cargo, "--doc"]) or failed
+    return failed
 
 
 if __name__ == "__main__":

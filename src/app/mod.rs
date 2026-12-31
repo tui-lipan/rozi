@@ -1283,13 +1283,15 @@ mod tests {
     #[test]
     fn desktop_pane_effects_keep_tiles_flat_and_choose_frames_per_pane() {
         use crate::config::{DesktopEffects, DesktopPaneEffects::*, InputFrontend};
+        use crate::pane::chrome::PaneTitlebarMode::{Bar, Integrated};
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();
-            for (effects, mode, native_float) in [
-                (DesktopEffects::Full, All, true),
-                (DesktopEffects::Full, Floating, true),
-                (DesktopEffects::Full, Off, false),
-                (DesktopEffects::Plain, All, false),
+            for (effects, mode, title, native_float) in [
+                (DesktopEffects::Full, All, Bar, true),
+                (DesktopEffects::Full, Floating, Bar, true),
+                (DesktopEffects::Full, Off, Bar, false),
+                (DesktopEffects::Plain, All, Bar, false),
+                (DesktopEffects::Full, All, Integrated, true),
             ] {
                 let mut root = with_test_workspaces(AppRoot::default());
                 let (client, _rx) = crate::session::client::SessionClient::test_channel();
@@ -1298,6 +1300,10 @@ mod tests {
                 root.config.animations.enabled = false;
                 root.config.desktop_effects = effects;
                 root.config.desktop_pane_effects = mode;
+                root.config.pane.titlebar = title;
+                if title == Integrated {
+                    root.config.pane.title_style = CapStyle::Half;
+                }
                 let floating =
                     &mut root.startup_profile.as_mut().unwrap().profile.workspaces[0].panes[1];
                 floating.floating = true;
@@ -1331,6 +1337,28 @@ mod tests {
                 #[cfg(feature = "native-pane")]
                 {
                     use tui_lipan::host::NativePrimitive;
+                    if title == Integrated {
+                        // The half blocks own the top row. Both rails of the default
+                        // double frame meet them from below, with the outside edge at 5 px.
+                        let float = frame.surfaces.iter().find(|s| s.shadow.is_some()).unwrap();
+                        let width = f32::from(float.cells.width()) * 10.;
+                        assert!(!float.primitives.iter().any(|op| matches!(op,
+                            NativePrimitive::Box { clip, stroke: Some(_), .. } if clip.y < 20.
+                        )));
+                        for inset in [5., 7.] {
+                            for x in [inset, width - inset - 1.] {
+                                assert!(
+                                    float.primitives.iter().any(|op| matches!(op,
+                                        NativePrimitive::Box { rect, clip, stroke: Some(_), .. }
+                                        if clip.x <= x && x < clip.x + clip.width && clip.y == 20.
+                                            && rect.x == inset && rect.width == width - 2. * inset
+                                    )),
+                                    "missing rail under the cap at x={x}"
+                                );
+                            }
+                        }
+                        continue;
+                    }
                     // In a 10 px cell, the tile's stroke runs through x=5 and the float
                     // keeps its outline at the edge of its own surface.
                     let outline = |surface: &tui_lipan::host::Surface<'_>| {

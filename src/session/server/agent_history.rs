@@ -62,6 +62,8 @@ pub(super) struct PendingHistoryRead {
     /// The screen when the turn resolved, returned when no history can be reconstructed.
     visible: String,
     reader: AltScreenHistoryReader,
+    #[cfg(all(test, unix))]
+    clock: Option<tests::Clock>,
     mouse: MouseModeState,
     mutations: Vec<DeferredMutation>,
     input_bytes: usize,
@@ -84,6 +86,14 @@ struct DeferredInput {
 }
 
 impl PendingHistoryRead {
+    fn reader_time(&self) -> Instant {
+        #[cfg(all(test, unix))]
+        if let Some(clock) = &self.clock {
+            return clock.now;
+        }
+        Instant::now()
+    }
+
     fn reference(&self) -> &protocol::AgentRef {
         self.wait.reference()
     }
@@ -91,7 +101,7 @@ impl PendingHistoryRead {
     pub(super) fn cancel(&mut self) {
         if !self.cancelled {
             self.cancelled = true;
-            self.reader.interrupt(Instant::now());
+            self.reader.interrupt(self.reader_time());
         }
     }
 }
@@ -209,6 +219,8 @@ impl SessionServer {
                 wait,
                 visible,
                 reader,
+                #[cfg(all(test, unix))]
+                clock: None,
                 mouse,
                 mutations: Vec::new(),
                 input_bytes: 0,
@@ -362,7 +374,7 @@ impl SessionServer {
                     self.agent_history.insert(id, read);
                 }
                 action => {
-                    if self.write_history_action(&read, action) {
+                    if self.write_history_action(&mut read, action) {
                         self.agent_history.insert(id, read);
                     } else {
                         self.finish_history(read, Err(HistoryReadError::RestoreUnproven));
@@ -453,10 +465,10 @@ impl SessionServer {
             read.cancel();
         }
         read.reader
-            .observe(screen.history_read_frame(), Instant::now())
+            .observe(screen.history_read_frame(), read.reader_time())
     }
 
-    fn write_history_action(&self, read: &PendingHistoryRead, action: HistoryReadStep) -> bool {
+    fn write_history_action(&self, read: &mut PendingHistoryRead, action: HistoryReadStep) -> bool {
         let reference = read.reference();
         let Some(pane) = self.panes.get(&reference.pane.pane_id) else {
             return false;
@@ -482,6 +494,10 @@ impl SessionServer {
         };
         // All ticks in one write, so the application sees them as one burst.
         let bytes = forwarded.bytes.repeat(usize::from(ticks));
+        #[cfg(all(test, unix))]
+        if let Some(clock) = &mut read.clock {
+            clock.sent(ticks);
+        }
         pane.pty
             .as_ref()
             .is_some_and(|pty| pty.write(&bytes).is_ok())
@@ -768,7 +784,7 @@ impl SessionServer {
         if let Some(read) = self.agent_history.get_mut(&pane)
             && read.reference().pane.generation == generation
             // A redraw answering the reader's own scroll is expected, however late it comes.
-            && !read.reader.expects_output(Instant::now())
+            && !read.reader.expects_output(read.reader_time())
         {
             read.cancel();
         }

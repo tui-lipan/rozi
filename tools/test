@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Run Cargo tests, overlapping independent test binaries on Linux and in CI."""
+
+import argparse
+import json
+import os
+import shlex
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
+
+
+def main():
+    parser = argparse.ArgumentParser(allow_abbrev=False)
+    parser.add_argument("--locked", action="store_true")
+    parser.add_argument("--native-history", action="store_true")
+    args = parser.parse_args()
+    os.chdir(Path(__file__).resolve().parents[1])
+    cargo = ["cargo", "test"]
+    if args.locked:
+        cargo.append("--locked")
+    if args.native_history:
+        cargo.extend([
+            "--features", "native-engine", "--lib", "--test", "session_suite",
+            "--test", "session_resurrect_e2e", "--test", "session_resurrect_e2e_windows",
+        ])
+
+    ci = os.environ.get("GITHUB_ACTIONS") == "true"
+    mac = ci and sys.platform == "darwin"
+    windows = ci and sys.platform == "win32"
+    fallback = (
+        (sys.platform != "linux" and not mac and not windows)
+        or (args.native_history and not mac)
+        or "RUST_TEST_THREADS" in os.environ
+        or "CARGO_BUILD_TARGET" in os.environ
+        or any(k.startswith("CARGO_TARGET_") and k.endswith("_RUNNER") for k in os.environ)
+    )
+    if mac:
+        # Parallel PTYs can exhaust openpty on macOS, including in the Cargo fallback.
+        os.environ.setdefault("RUST_TEST_THREADS", "1")
+    if fallback:
+        return subprocess.call([*cargo, "--no-fail-fast"])
+
+    build = subprocess.run(
+        [*cargo, "--no-run", "--message-format", "json-render-diagnostics"],
+        stdout=subprocess.PIPE,
+    )
+    if build.returncode:
+        return build.returncode
+
+    # Start long suites first and limit concurrent process-heavy integration cases.
+    long_suites = {
+        "session_suite",
+        "session_actions_e2e",
+        "extension_runtime_remote_e2e",
+        "remote_bootstrap",
+        "ui_chrome_suite",
+    }
+    # Only these headless suites and the Git unit tests can bypass the macOS serial queue.
+    pty_free = {
+        "git::", "keybinding_edit_smoke", "keybinding_scheme_smoke", "mac_key_names",
+        "sidebar_suite", "ui_chrome_suite",
+    }
+    cpus = len(os.sched_getaffinity(0)) if sys.platform == "linux" else os.cpu_count() or 1
+    split_library = sys.platform == "linux" and cpus >= 8
+    tests = []
+    for item in map(json.loads, build.stdout.splitlines()):
+        if not (item.get("executable") and item["profile"]["test"]):
+            continue
+        command = [item["executable"]]
+        name = item["target"]["name"]
+        if "test" in item["target"]["kind"] and (not mac or name in pty_free):
+            command.extend(["--test-threads", str(min(5, cpus))])
+        if "lib" in item["target"]["kind"]:
+            priority = 0
+            if mac:
+                tests.append((0, "git::", [*command, "git::", "--test-threads", str(cpus)]))
+                command.extend(["--skip", "git::"])
+            elif split_library:
+                command.extend(["--test-threads", str(min(6, cpus // 2))])
+                # libtest matches substrings. Exclude each group from all later runs
+                # so names like ops::session:: run once. The last run gets the rest.
+                for group in ("update::", "session::", "ops::"):
+                    tests.append((priority, group, [*command, group]))
+                    command.extend(["--skip", group])
+        elif windows and name == "remote_bootstrap_windows":
+            # Overlap the two 50-second PowerShell startup probes with the library tests.
+            priority = 0
+        elif name in long_suites:
+            priority = 1
+        else:
+            priority = 2
+        tests.append((priority, name, command))
+    if not tests:
+        sys.exit("Cargo reported no test binaries")
+
+    if not args.native_history:
+        tests.append((2, "doctests", [*cargo, "--doc"]))
+    failed = False
+    workers = min(9 if split_library else 6, cpus)
+    if windows or mac:
+        workers = min(3, cpus)
+    with ThreadPoolExecutor(workers) as pool, ThreadPoolExecutor(1) as serial:
+        jobs = []
+        for _, name, command in sorted(tests):
+            executor = serial if mac and name not in pty_free else pool
+            jobs.append(executor.submit(
+                subprocess.run, command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+            ))
+        for job in as_completed(jobs):
+            result = job.result()
+            label = shlex.join(result.args)
+            print(f"Running {label}")
+            print(result.stdout.decode(errors="replace"), flush=True)
+            if result.returncode:
+                print(f"{label} exited with {result.returncode}", file=sys.stderr)
+                failed = True
+
+    return failed
+
+
+if __name__ == "__main__":
+    sys.exit(main())

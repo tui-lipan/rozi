@@ -177,10 +177,10 @@ jobs:
           retention-days: 14
 
   # No test matrix runs here. `release_source` refuses the tag unless `ci.yml` already passed on
-  # master for this exact commit, and that run is the same Linux, macOS, and Windows matrix
-  # (`cargo test --locked --no-fail-fast`, every target compiled by Clippy). 0.0.16 shipped with
-  # Windows broken because a tag's CI and this workflow decided independently; the source gate
-  # closes that gap without paying for the matrix a second time.
+  # master for this exact commit. CI runs the full suite with locked dependencies on Linux, macOS, and
+  # Windows and compiles every target with Clippy. 0.0.16 shipped with Windows broken because
+  # a tag's CI and this workflow decided independently. The source gate closes that gap without
+  # paying for the matrix a second time.
 
   # Release tooling `ci.yml` does not exercise. It is the same on every runner, so one is enough.
   release_scripts:

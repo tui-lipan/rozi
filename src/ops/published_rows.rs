@@ -1645,19 +1645,26 @@ mod tests {
             let (tx, _rx) = std::sync::mpsc::sync_channel(1);
             open_agent_stream(backend, 1, tx);
             let big = crate::session::protocol::MAX_AGENT_RESPONSE_BYTES;
-            let ids: Vec<String> = (0..10).map(|n| format!("r{n}")).collect();
-            let rows: Vec<_> = ids.iter().map(|id| row(id, "done")).collect();
-            for id in &ids {
-                report_responses(backend, rows.clone(), &[(id, 1, big)]);
-            }
+            let rows: Vec<_> = (0..10).map(|n| row(&format!("r{n}"), "done")).collect();
+            // Four 1 MiB texts exceed the 4 MiB update budget once encoded. The second
+            // batch must evict two old responses and keep the third alongside both new ones.
+            report_responses(
+                backend,
+                rows.clone(),
+                &[("r5", 1, big), ("r6", 1, big), ("r7", 1, big)],
+            );
+            report_responses(backend, rows.clone(), &[("r8", 1, big), ("r9", 1, big)]);
             outbound.try_iter().for_each(drop);
             super::resend_rows(backend.state_mut());
             let sent = response_reports(&outbound);
             assert_eq!(sent.len(), 1, "a reconnect is a single report");
-            assert!(sent[0].len() < 10, "the oldest responses are evicted");
-            assert!(
-                sent[0].iter().any(|(id, _)| id == "r9"),
-                "the newest survive"
+            assert_eq!(
+                sent[0],
+                vec![
+                    ("r7".to_string(), 1),
+                    ("r8".to_string(), 1),
+                    ("r9".to_string(), 1)
+                ]
             );
             assert!(
                 sent[0].len() * big <= crate::session::protocol::MAX_AGENT_RESPONSES_UPDATE_BYTES

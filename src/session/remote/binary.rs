@@ -349,17 +349,15 @@ mod tests {
         assert!(cached(&target, &config).is_none());
     }
 
-    /// Forget what this process checked, as a new one starts.
-    fn restart() {
-        CACHE.lock().unwrap().clear();
-    }
-
     #[test]
     fn a_later_run_assumes_a_recent_probe_of_the_same_destination() {
         let _persist = crate::test_support::lock_persisted_state();
         let _restore = crate::test_support::preserve_persisted_state();
         let target = RemoteTarget::Alias("assumed-binary-fixture".into());
         let mut config = RemoteConfig::default();
+        // Simulate a new process for this destination without evicting parallel tests' entries.
+        let remote = ResolvedRemote::resolve(&target, &config);
+        let restart = || CACHE.lock().unwrap().retain(|entry| entry.remote != remote);
         let probe = |config: &RemoteConfig, path: &str| {
             remember_probed(&target, config, path.into(), bootstrap::RemoteFamily::Posix).unwrap()
         };

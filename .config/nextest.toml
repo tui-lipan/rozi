@@ -1,5 +1,4 @@
-# Optional local runner: `cargo nextest run`. CI and the baseline checks still use `cargo test`,
-# which also runs doctests; nextest does not.
+# Optional local runner. Unlike the baseline in tools/check, nextest skips doctests.
 #
 # Every test runs in its own process, so the per-process scratch roots in `src/test_support.rs`
 # isolate each test from every other one.

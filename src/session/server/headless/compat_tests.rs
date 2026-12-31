@@ -322,6 +322,26 @@ fn live_transfer_rolls_back_a_refusal_and_seeds_an_attached_destination() {
     use crate::control::{PaneWait, TransferResult};
     use crate::session::headless::run_session_control;
 
+    // A concurrent test's fork can inherit the refusal's transfer lock until exec,
+    // making the immediately following move spuriously conflict.
+    if std::env::var_os("ROZI_TRANSFER_TEST_CHILD").is_none() {
+        let name = std::any::type_name_of_val(
+            &live_transfer_rolls_back_a_refusal_and_seeds_an_attached_destination,
+        );
+        let (_, test) = name.split_once("::").unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env("ROZI_TRANSFER_TEST_CHILD", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success()
+                && String::from_utf8_lossy(&output.stdout).contains("transfer complete"),
+            "{output:?}"
+        );
+        return;
+    }
+
     let source = LiveServer::start();
     let destination = LiveServer::start();
     let run =
@@ -470,4 +490,5 @@ fn live_transfer_rolls_back_a_refusal_and_seeds_an_attached_destination() {
         },
     );
     assert!(typed.ok, "{typed:?}");
+    println!("transfer complete");
 }

@@ -6,7 +6,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, sync_channel};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -121,7 +121,8 @@ impl Stream {
             .unwrap();
         let stdin = child.stdin.take();
         let stdout = child.stdout.take().unwrap();
-        let (sender, lines) = channel();
+        // A stalled reader must back up the pipe in the lag test.
+        let (sender, lines) = sync_channel(1);
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines().map_while(Result::ok) {
                 if sender.send(line).is_err() {
@@ -245,13 +246,40 @@ fn snapshot_tail_and_resume_agree_with_no_gap_and_no_repeat() {
 #[test]
 fn a_panes_exit_comes_after_everything_its_death_changed() {
     let lab = Lab::start("lastword");
-    let (subscriber, _stdin) = Stream::open(lab.on_session(&["subscribe"]));
+    let (subscriber, _stdin) = Stream::open(lab.on_session(&["subscribe", "--snapshot"]));
+    assert_eq!(subscriber.next()["type"], "snapshot");
     let status = lab
-        .on_session(&["split", "--argv", "sleep", "3"])
+        .on_session(&["split", "--argv", "head", "-n", "1"])
         .stdout(Stdio::null())
         .status()
         .unwrap();
     assert!(status.success(), "the pane spawned");
+
+    // A program already observed during spawn need not raise a separate foreground event.
+    // Let it exit only once the server knows which program will be leaving.
+    let deadline = Instant::now() + PATIENCE;
+    loop {
+        let output = lab
+            .on_session(&["list-panes", "--format", "json"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let panes: Value = serde_json::from_slice(&output.stdout).unwrap();
+        if panes["data"][0]["foreground_program"] == "head" {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "head never reached the foreground: {panes}"
+        );
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let status = lab
+        .on_session(&["send-keys", "--target", "1", "Enter"])
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(status.success(), "sent a line to head");
 
     let mut records = subscriber.until_pane_exits();
     let exited_at = records.len() - 1;
@@ -263,7 +291,7 @@ fn a_panes_exit_comes_after_everything_its_death_changed() {
         .collect();
     assert!(tail.is_empty(), "said after the exit: {tail:?}");
     let program_left = records[..exited_at].iter().any(|record| {
-        record["kind"] == "foreground-changed" && record["data"]["previous_program"] == "sleep"
+        record["kind"] == "foreground-changed" && record["data"]["previous_program"] == "head"
     });
     assert!(program_left, "its program left first: {records:?}");
 }
@@ -326,9 +354,16 @@ fn a_refused_subscription_says_why_in_a_form_a_script_can_read() {
     );
 }
 
-/// The last record, once the subscriber has exited and its output has been read to the end.
+/// Drain to EOF so a slow reader cannot miss the last record.
 fn last_line(stream: &Stream) -> Option<String> {
-    stream.lines.try_iter().last()
+    let mut last = None;
+    loop {
+        match stream.lines.recv_timeout(PATIENCE) {
+            Ok(line) => last = Some(line),
+            Err(RecvTimeoutError::Disconnected) => return last,
+            Err(RecvTimeoutError::Timeout) => panic!("subscriber did not close its output"),
+        }
+    }
 }
 
 /// Signal this lab's session server, found by the session name in its command line.
@@ -359,7 +394,6 @@ fn a_session_stopping_cleanly_ends_its_stream_with_status_zero() {
         }
 
         assert_eq!(subscriber.wait_for_exit().code(), Some(0), "{name}");
-        std::thread::sleep(Duration::from_millis(50));
         let last = last_line(&subscriber).expect("a last record");
         assert_eq!(last, r#"{"type":"ended"}"#, "{name}");
     }
@@ -375,7 +409,6 @@ fn a_session_that_crashes_cuts_its_stream_off_with_status_two() {
     signal_server(&lab, "-KILL");
 
     assert_eq!(subscriber.wait_for_exit().code(), Some(2));
-    std::thread::sleep(Duration::from_millis(50));
     assert_eq!(last_line(&subscriber), None, "no last record from a crash");
 }
 
@@ -384,15 +417,8 @@ fn a_session_that_crashes_cuts_its_stream_off_with_status_two() {
 #[test]
 fn a_subscriber_that_falls_behind_says_so_and_exits_one() {
     let lab = Lab::start("lags");
-    let mut subscriber = lab
-        .on_session(&["subscribe"])
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .unwrap();
-    // Subscribed once the first event it can hear reaches the buffer ahead of this one.
-    std::thread::sleep(Duration::from_millis(300));
+    let (mut subscriber, _stdin) = Stream::open(lab.on_session(&["subscribe", "--snapshot"]));
+    assert_eq!(subscriber.next()["type"], "snapshot");
 
     // `pane-spawned` carries the command, so a long one is a large event, and a few of them outgrow
     // the server's 8 MiB backlog without loading the machine with hundreds of processes.
@@ -408,16 +434,9 @@ fn a_subscriber_that_falls_behind_says_so_and_exits_one() {
         assert!(status.success(), "the pane spawned");
     }
 
-    let mut output = BufReader::new(subscriber.stdout.take().unwrap());
-    let mut last = String::new();
-    let mut line = String::new();
-    while output.read_line(&mut line).unwrap() > 0 {
-        std::mem::swap(&mut last, &mut line);
-        line.clear();
-    }
-    let status = subscriber.wait().unwrap();
-
-    assert_eq!(last.trim(), r#"{"type":"lagged"}"#);
+    let last = last_line(&subscriber).expect("a last record");
+    let status = subscriber.wait_for_exit();
+    assert_eq!(last, r#"{"type":"lagged"}"#);
     assert_eq!(status.code(), Some(1));
 }
 

@@ -1300,6 +1300,7 @@ mod tests {
                 (Bar, custom, true, false, false),
                 (Bar, CapStyle::Round, true, true, true),
                 (Bar, CapStyle::Padded, true, true, true),
+                (Bar, CapStyle::Padded, false, true, true),
                 (Integrated, CapStyle::Slant, false, false, false),
                 (Integrated, CapStyle::Slant, false, true, true),
             ] {
@@ -1332,6 +1333,13 @@ mod tests {
                 let mut app = HostedApp::new(tui_lipan::App::new(), root, (), profile, ()).unwrap();
                 let frame = app.frame().unwrap().unwrap();
                 let float = frame.surfaces.iter().find(|s| s.shadow.is_some()).unwrap();
+                if title == Bar && cap == CapStyle::Padded {
+                    // Only a joined bar extends its rounded fill into the frame below.
+                    assert!(float.primitives.iter().any(|op| matches!(op,
+                        NativePrimitive::Box { rect, radius, stroke: None, .. }
+                            if rect.y == 0. && *radius > 0. && (rect.height == 20.) == detached
+                    )));
+                }
                 assert_eq!(
                     float.corner_radius > 0.,
                     rounded_clip,
@@ -1427,13 +1435,17 @@ mod tests {
                         assert_eq!(cells.cell(cells.width() - 2, 0).unwrap().symbol(), "▌");
                     }
                     // Workbar rounding and pane effects are independent within Full.
-                    let rounded_workbar = frame.surfaces[0].primitives.iter().any(|op| {
-                        matches!(op,
-                            NativePrimitive::Box { rect, radius, stroke: None, .. }
-                                if rect.y == 0. && rect.height == 20. && *radius > 0.
-                        )
-                    });
-                    assert_eq!(rounded_workbar, round_bar && effects == Full);
+                    let workbar_inset =
+                        frame.surfaces[0].primitives.iter().find_map(|op| match op {
+                            NativePrimitive::Box {
+                                rect,
+                                radius,
+                                stroke: None,
+                                ..
+                            } if rect.y == 0. && rect.height == 20. && *radius > 0. => Some(rect.x),
+                            _ => None,
+                        });
+                    assert_eq!(workbar_inset, (round_bar && effects == Full).then_some(4.5));
                     // In a 10 px cell, the tile's stroke runs through x=5 and the float
                     // keeps its outline at the edge of its own surface.
                     let outline = |surface: &tui_lipan::host::Surface<'_>| {

@@ -653,8 +653,8 @@ fn workbar_with_caps(
         && caps.is_none()
         && config.pane.workbar_background
         && animation::desktop_effects(ctx);
-    let row =
-        Element::from(bar.rounded(rounded)).semantic_live(tui_lipan::automation::SemanticLive::Off);
+    let row = Element::from(bar.rounded(rounded).inset_ends(rounded))
+        .semantic_live(tui_lipan::automation::SemanticLive::Off);
     let Some((left, right)) = caps else {
         return row;
     };

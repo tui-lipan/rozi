@@ -1,8 +1,9 @@
 use tui_lipan::prelude::*;
 use tui_lipan::{
     CapStyle, CellEffect, DecorationGlyph, EdgeDecoration, EffectAmount, EffectCell, EffectContext,
-    EffectPrepareContext, FloatRect, FrameLabel, PointerShape, PreparedCellEffect, TerminalColor,
-    TerminalDecoration, TerminalPasteShortcutBehavior, TerminalPathFilter, TerminalSelection,
+    EffectPrepareContext, FloatRect, FrameLabel, HeadingMode, PointerShape, PreparedCellEffect,
+    TerminalColor, TerminalDecoration, TerminalPasteShortcutBehavior, TerminalPathFilter,
+    TerminalSelection,
 };
 
 use crate::config::{BadgeColor, PaneConfig};
@@ -1714,7 +1715,13 @@ pub(crate) fn pane_element(
     let mut body = Frame::new()
         .border(show_border)
         .centered_border(centered_border)
-        .detached_heading(pane_config.detached_titlebar && show_bar && desktop_frame)
+        .heading_mode(if !desktop_frame || !show_bar {
+            HeadingMode::Independent
+        } else if pane_config.detached_titlebar {
+            HeadingMode::Detached
+        } else {
+            HeadingMode::Joined
+        })
         .border_style(border_style)
         .border_gradient(border_gradient.filter(|_| !hide_frame_border))
         .border_merge_mode(if border_mode.merges_frames() && merge.enabled {

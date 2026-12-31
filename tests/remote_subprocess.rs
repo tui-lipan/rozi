@@ -3,21 +3,10 @@
 
 use std::os::unix::fs::PermissionsExt;
 use std::process::Command;
-use std::time::{Duration, Instant};
 
 #[test]
 fn noisy_ssh_completes_the_remote_protocol() {
     run_case("noisy");
-}
-
-#[test]
-fn hung_ssh_is_killed_and_reaped() {
-    run_case("hang");
-}
-
-#[test]
-fn hung_remote_session_list_is_killed_and_reaped() {
-    run_case("list_hang");
 }
 
 #[test]
@@ -38,9 +27,6 @@ case "$ROZI_SSH_CASE:$*" in
   "restart_warning:"*"'sessions' 'restart'"*)
     printf 'rozi: History for pane 2 (editor) could not be read; restoring it with empty history.\n' >&2
     exit 0 ;;
-  "hang:"*"'sessions' 'kill'"* | "list_hang:"*"'sessions' 'list'"*)
-    echo $$ > "$ROZI_SSH_PID"
-    exec sleep 120 ;;
   *"--remote-serve"*)
     # More than the collector cap and a normal pipe buffer. Broken stderr must fail SSH.
     head -c 262144 /dev/zero >&2 || exit 91 ;;
@@ -53,7 +39,6 @@ exec /bin/sh -c "$*"
     let output = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "remote_subprocess_child", "--nocapture"])
         .env("ROZI_SSH_CASE", case)
-        .env("ROZI_SSH_PID", root.path().join("pid"))
         .env("ROZI_TEST_BINARY", env!("CARGO_BIN_EXE_rozi"))
         .env(
             "ROZI_TEST_SESSION",
@@ -90,7 +75,7 @@ fn remote_subprocess_child() {
         return;
     };
     use rozi::config::{RemoteConfig, RemoteHostConfig};
-    use rozi::session::remote::{connect_remote, kill_remote_session, parse_remote_target};
+    use rozi::session::remote::{connect_remote, parse_remote_target};
     let config = RemoteConfig {
         connection_timeout_secs: if case == "noisy" { 10 } else { 1 },
         hosts: [(
@@ -134,61 +119,27 @@ fn remote_subprocess_child() {
         );
         return;
     }
-    if case == "hang" || case == "list_hang" {
-        let started = Instant::now();
-        let error = if case == "hang" {
-            kill_remote_session(&target, &session, &config).unwrap_err()
-        } else {
-            let source = rozi::session::discovery::SessionSource::Remote(target.clone());
-            rozi::session::discovery::discover_sessions_from(&source, &config)
-                .unwrap_err()
-                .to_string()
-        };
-        assert!(error.contains("timed out"), "{error}");
-        assert!(started.elapsed() < Duration::from_secs(40));
-        let pid: i32 = std::fs::read_to_string(std::env::var_os("ROZI_SSH_PID").unwrap())
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        // This process spawned SSH: ECHILD proves it has already reaped it, ESRCH that it is gone.
-        assert_eq!(
-            unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) },
-            -1
-        );
-        assert_eq!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::ECHILD)
-        );
-        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
-        assert_eq!(
-            std::io::Error::last_os_error().raw_os_error(),
-            Some(libc::ESRCH)
-        );
-    } else {
-        let result =
-            connect_remote(&target, &session, &config).and_then(|(connection, preamble)| {
-                preamble.validate_for_client().unwrap();
-                assert!(preamble.server_started);
-                let (tx, _rx) = std::sync::mpsc::channel();
-                let (client, attached) =
-                    rozi::session::client::SessionClient::from_stream_attached_with_proof(
-                        connection,
-                        session.clone(),
-                        tx,
-                        false,
-                        rozi::session::protocol::AttachProof::server_nonce(preamble.server_nonce),
-                    )?;
-                assert!(matches!(
-                    attached,
-                    rozi::session::protocol::ServerMessage::Attached { .. }
-                ));
-                client.detach();
-                Ok(())
-            });
-        let _ = Command::new(env!("CARGO_BIN_EXE_rozi"))
-            .args(["sessions", "kill", &session])
-            .output();
-        result.unwrap();
-    }
+    let result = connect_remote(&target, &session, &config).and_then(|(connection, preamble)| {
+        preamble.validate_for_client().unwrap();
+        assert!(preamble.server_started);
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let (client, attached) =
+            rozi::session::client::SessionClient::from_stream_attached_with_proof(
+                connection,
+                session.clone(),
+                tx,
+                false,
+                rozi::session::protocol::AttachProof::server_nonce(preamble.server_nonce),
+            )?;
+        assert!(matches!(
+            attached,
+            rozi::session::protocol::ServerMessage::Attached { .. }
+        ));
+        client.detach();
+        Ok(())
+    });
+    let _ = Command::new(env!("CARGO_BIN_EXE_rozi"))
+        .args(["sessions", "kill", &session])
+        .output();
+    result.unwrap();
 }

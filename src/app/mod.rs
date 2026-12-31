@@ -1420,6 +1420,14 @@ mod tests {
                         assert_eq!(cells.cell(1, 0).unwrap().symbol(), "▐");
                         assert_eq!(cells.cell(cells.width() - 2, 0).unwrap().symbol(), "▌");
                     }
+                    // The workbar follows desktop effects even when pane effects are off.
+                    let rounded_workbar = frame.surfaces[0].primitives.iter().any(|op| {
+                        matches!(op,
+                            NativePrimitive::Box { rect, radius, stroke: None, .. }
+                                if rect.y == 0. && rect.height == 20. && *radius > 0.
+                        )
+                    });
+                    assert_eq!(rounded_workbar, effects == DesktopEffects::Full);
                     // In a 10 px cell, the tile's stroke runs through x=5 and the float
                     // keeps its outline at the edge of its own surface.
                     let outline = |surface: &tui_lipan::host::Surface<'_>| {

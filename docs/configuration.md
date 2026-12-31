@@ -277,7 +277,7 @@ See [Layouts and panes](layouts-and-panes.md).
 | `title_style` | string | `"padded"` | `"padded"`, `"half"`, `"round"`, `"arrow"`, `"slant"`, or `"trapezoid"`. |
 | `workbar_badge_style` | string | `"padded"` | `"padded"`, `"round"`, `"arrow"`, `"slant"`, or `"trapezoid"`. Also sets the tab style when `workbar_tab_style` is absent. |
 | `workbar_tab_style` | string | `workbar_badge_style` | `"padded"`, `"round"`, `"arrow"`, `"slant"`, or `"trapezoid"`. |
-| `workbar_style` | string | `"padded"` | `"padded"`, `"half"`, `"round"`, `"arrow"`, `"slant"`, or `"trapezoid"`. |
+| `workbar_style` | string | `"padded"` | `"padded"`, `"half"`, `"round"`, `"arrow"`, `"slant"`, or `"trapezoid"`. With Full desktop effects and `workbar_background = true`, `"padded"` rounds the outer corners of the workbar. |
 | `workbar_powerline` | bool | `true` | Joins adjacent badges in the workbar's `center` and `right` sections. |
 | `toast_opacity` | float | `0.8` | Finite value in `0.0..=1.0`. Invalid values are ignored. |
 | `unfocused_dim` | float | `0.0` | How far an unfocused pane's content fades toward the canvas, `0.0..=1.0`; `0.0` is off. [Described in Dim unfocused panes.](layouts-and-panes.md#dim-unfocused-panes) |

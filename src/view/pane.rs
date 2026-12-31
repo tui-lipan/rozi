@@ -1288,7 +1288,7 @@ pub(crate) fn pane_element(
     // Scale keeps the frame's geometry (and therefore the terminal's settled allocation) but paints
     // its own border glyphs with the frame background; the centred overlay owns the visible border.
     // The breath goes with the colour, or it would tint the background toward the alert's trough.
-    let frame_style = if hide_frame_border {
+    let mut frame_style = if hide_frame_border {
         Style {
             fg_transform: None,
             ..frame_style.fg(frame_bg)
@@ -1689,8 +1689,17 @@ pub(crate) fn pane_element(
             paint: frame_bg,
         });
     }
+    let desktop_frame = show_border
+        && !hide_frame_border
+        && border_mode == PaneBorderMode::Separate
+        && kind.desktop_effects(ctx, pane);
     if let Some((color, amount)) = pane_content_alert_tint(ctx, pane, focused) {
         cells = cells.tint_by(color, amount);
+        // Native borders fill the space between the terminal and the stroke, including
+        // the scrollbar track, with the frame background. Keep the stroke itself intact.
+        if cfg!(feature = "native-pane") && desktop_frame && border_gradient.is_none() {
+            frame_style = frame_style.transform_bg(ColorTransform::tint(color, amount));
+        }
     }
     let terminal: Element = cells.child(dim.child(terminal)).into();
 
@@ -1705,14 +1714,7 @@ pub(crate) fn pane_element(
     let mut body = Frame::new()
         .border(show_border)
         .centered_border(centered_border)
-        .detached_heading(
-            pane_config.detached_titlebar
-                && kind.desktop_effects(ctx, pane)
-                && show_bar
-                && show_border
-                && !hide_frame_border
-                && border_mode == PaneBorderMode::Separate,
-        )
+        .detached_heading(pane_config.detached_titlebar && show_bar && desktop_frame)
         .border_style(border_style)
         .border_gradient(border_gradient.filter(|_| !hide_frame_border))
         .border_merge_mode(if border_mode.merges_frames() && merge.enabled {

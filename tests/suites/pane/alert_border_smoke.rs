@@ -226,6 +226,7 @@ fn alert_paint_chooses_between_the_frame_and_a_faint_content_tint() {
 
         let frame = render(PaneBorderMode::Separate, PaneAlertPaint::Border);
         let (calm, blocked) = interiors(&frame);
+        let border_bg = frame.cells[9 * 30 + 29].bg;
         assert!(frame.cells.iter().any(|cell| cell.fg == alert));
         assert_eq!(
             calm.bg, blocked.bg,
@@ -255,6 +256,11 @@ fn alert_paint_chooses_between_the_frame_and_a_faint_content_tint() {
         let (calm, blocked) = interiors(&frame);
         // The wash reaches the frame on every side, not just the grid the shell has drawn on.
         let at = |x: u16, y: u16| frame.cells[usize::from(y) * 30 + usize::from(x)].clone();
+        assert_eq!(
+            at(29, 9).bg,
+            border_bg,
+            "a terminal border cell must not carry the content tint outside its stroke"
+        );
         for (x, y) in [(19, 1), (28, 1), (19, 8), (28, 8)] {
             assert_eq!(
                 at(x, y).bg,

@@ -6,9 +6,11 @@ from pathlib import Path
 import subprocess
 import sys
 
+ROZI = os.environ.get("ROZI_BIN", "rozi")
+
 
 def prompt(title: str, current: str | None = None) -> str | None:
-    args = [os.environ.get("ROZI_BIN", "rozi"), "prompt", "--title", title]
+    args = [ROZI, "prompt", "--title", title]
     if current is not None:
         args.extend(["--value", current])
     result = subprocess.run(args, capture_output=True, encoding="utf-8")
@@ -73,7 +75,16 @@ def main(command: str) -> None:
 
 
 if __name__ == "__main__":
+    command = sys.argv[1] if len(sys.argv) == 2 else ""
     try:
-        main(sys.argv[1] if len(sys.argv) == 2 else "")
+        main(command)
     except (OSError, ValueError) as error:
-        sys.exit("file-tools: " + " ".join(str(error).splitlines()))
+        message = " ".join(str(error).splitlines())
+        title = command.replace("-", " ").capitalize() or "File tools"
+        try:
+            subprocess.run(
+                [ROZI, "notify", "--title", title, "--level", "error", "--", message],
+                capture_output=True, check=True,
+            )
+        except (OSError, subprocess.CalledProcessError):
+            sys.exit(f"{title}: {message}")

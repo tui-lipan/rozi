@@ -26,8 +26,14 @@ class FileToolsTests(unittest.TestCase):
             "print(json.loads(os.environ['ANSWER']))\n"
             "sys.exit(int(os.environ['STATUS']))\n"
         )
+        (self.root / "notify").write_text(
+            "import json, sys\n"
+            "with open('notifications', 'a') as f: print(json.dumps(sys.argv[1:]), file=f)\n"
+        )
 
     def invoke(self, command, path, target="file", answer="", status=0, fail=False):
+        notifications = self.root / "notifications"
+        notifications.write_text("")
         result = subprocess.run(
             [sys.executable, SCRIPT, command],
             cwd=self.root,
@@ -40,12 +46,16 @@ class FileToolsTests(unittest.TestCase):
             encoding="utf-8",
         )
         self.assertEqual(result.stdout, "")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, "")
+        calls = notifications.read_text().splitlines()
+        self.assertEqual(len(calls), int(fail), calls)
         if fail:
-            self.assertNotEqual(result.returncode, 0)
-            self.assertEqual(len(result.stderr.splitlines()), 1, result.stderr)
-        else:
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(result.stderr, "")
+            args = json.loads(calls[0])
+            title = {"rename": "Rename", "new-folder": "New folder", "stage": "Stage"}[command]
+            self.assertEqual(args[:-1], ["--title", title, "--level", "error", "--"])
+            self.assertTrue(args[-1])
+            return args[-1]
 
     def test_rename_preserves_spelling_and_prefills_the_basename(self):
         path = self.root / "-old name"
@@ -81,7 +91,8 @@ class FileToolsTests(unittest.TestCase):
         source.write_text("mine")
         dest = self.root / "taken"
         dest.write_text("theirs")
-        self.invoke("rename", source, answer=dest.name, fail=True)
+        message = self.invoke("rename", source, answer=dest.name, fail=True)
+        self.assertIn("already exists", message)
         self.assertEqual(source.read_text(), "mine")
         self.assertEqual(dest.read_text(), "theirs")
         first, second = self.root / "first", self.root / "second"
@@ -89,6 +100,16 @@ class FileToolsTests(unittest.TestCase):
         second.mkdir()
         self.invoke("rename", first, "directory", second.name, fail=True)
         self.assertTrue(first.exists() and second.exists())
+
+    def test_failed_notification_preserves_the_original_error(self):
+        (self.root / "notify").write_text("import sys\nsys.exit('unavailable')\n")
+        result = subprocess.run(
+            [sys.executable, SCRIPT, "stage"], cwd=self.root, timeout=10,
+            env=dict(self.env, ROZI_FILE=str(self.root), ROZI_MENU_TARGET="git-file"),
+            capture_output=True, text=True,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stderr, "Stage: Refusing to stage an entire directory\n")
 
     def test_symlink_to_directory_and_dangling_destination(self):
         target = self.root / "target"

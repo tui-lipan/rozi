@@ -454,9 +454,8 @@ pub struct SidebarState {
     /// loop), the post-update chokepoint re-arms the loop so the tab keeps updating instead of
     /// freezing until it is reopened.
     pub sessions_refresh_armed_epoch: Option<u64>,
-    /// Resolved roots for the file-tree tabs: the focused pane's local working directory, and the
-    /// git repository containing it. Both are recomputed only when the pane's reported directory
-    /// actually changes, so the ancestor walk does not run on every frame or every shell prompt.
+    /// The focused pane's directory and repository on the session host. A remote
+    /// pane can report a new repository without changing its directory.
     pub tree_cwd: Option<String>,
     pub tree_repo: Option<String>,
     /// Attachment identity that produced the current roots and remote listings. Paths alone are

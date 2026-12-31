@@ -2732,6 +2732,43 @@ fn nested_ssh_keeps_the_remote_tree_on_the_session_host() {
 }
 
 #[test]
+fn remote_changes_follow_the_repository_even_when_only_the_root_changes() {
+    use crate::config::SidebarTreeRoot;
+    use crate::session::protocol::{WireChange, WireChangeState};
+    crate::test_support::on_large_stack(|| {
+        let (mut backend, _outbound) = remote_tree_showing("loaded.rs");
+        backend.state_mut().current_mut().workspaces[0].panes[0]
+            .terminal
+            .project_root = Some("/remote".into());
+        sync_tree_frame(&mut backend);
+        let sidebar = &backend.state().sidebar;
+        assert_eq!(sidebar.tree_root(SidebarTreeRoot::Repo), Some("/remote"));
+        assert_eq!(
+            sidebar.tree_root(SidebarTreeRoot::Cwd),
+            Some("/remote/repo")
+        );
+        assert!(frame_shows(&mut backend, "loaded.rs"));
+        backend
+            .dispatch(crate::Msg::SessionChangeListing {
+                epoch: backend.state().runtime_epoch,
+                root: "/remote".into(),
+                changes: ["other.rs", "repo/loaded.rs"]
+                    .map(|path| WireChange {
+                        path: path.into(),
+                        state: WireChangeState::Modified,
+                        staged: false,
+                    })
+                    .into(),
+                error: None,
+            })
+            .unwrap();
+        let changes = &backend.state().sidebar.tree_changes;
+        assert_eq!(&*changes[0].path, "/remote/other.rs");
+        assert_eq!(&*changes[1].path, "/remote/repo/loaded.rs");
+    });
+}
+
+#[test]
 fn sidebar_roots_follow_the_scratchpad_only_for_local_sessions() {
     crate::test_support::on_large_stack(|| {
         let (mut backend, outbound) = remote_tree_showing("loaded.rs");

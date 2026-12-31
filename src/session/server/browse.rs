@@ -161,15 +161,17 @@ fn git_status_for_dir(dir: &Path) -> DirStatus {
     ) else {
         return map;
     };
+    // The pathspec limits the results but porcelain still names them from the repo root.
+    let Some(prefix) =
+        crate::platform::paths::project_root_path(dir).and_then(|root| dir.strip_prefix(root).ok())
+    else {
+        return map;
+    };
     for record in parse_porcelain_z(&output) {
-        // Paths are relative to the repo root; `git -C dir` with a `.` pathspec keeps them under
-        // this directory, so the first component is the direct child to attribute the state to.
-        let Some(child) = record
-            .path
-            .split('/')
-            .next()
-            .filter(|part| !part.is_empty())
-        else {
+        let Ok(path) = Path::new(record.path).strip_prefix(prefix) else {
+            continue;
+        };
+        let Some(child) = path.iter().next().and_then(|name| name.to_str()) else {
             continue;
         };
         let slot = map.entry(child.to_string()).or_insert((None, None, false));
@@ -181,7 +183,7 @@ fn git_status_for_dir(dir: &Path) -> DirStatus {
         }
         // Changes aggregate up to a collapsed directory, but ignored children do not make their
         // parent ignored. Git appends `/` when the ignored entry itself is a directory.
-        slot.2 |= record.ignored && record.path.trim_end_matches('/') == child;
+        slot.2 |= record.ignored && path == Path::new(child);
     }
     map
 }
@@ -456,6 +458,13 @@ mod tests {
                 "{name}"
             );
         }
+        let tools = dir.path().join("tools");
+        std::fs::write(tools.join("notes"), "notes").unwrap();
+        git(&["add", "tools/notes"]);
+        let (children, error) = list_directory(tools.to_str().unwrap(), true);
+        assert_eq!(error, None);
+        let notes = children.iter().find(|entry| entry.name == "notes").unwrap();
+        assert_eq!(notes.git_staged, Some(WireChangeState::Added));
     }
 
     #[test]

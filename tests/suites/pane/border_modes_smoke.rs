@@ -762,12 +762,12 @@ fn pane_titlebar_layouts_and_visibility_use_the_expected_frame_rows() {
             integrated[1]
         );
         assert!(
-            integrated_half[0].starts_with("▐ 󰖲  nvim src/pane.rs"),
+            integrated_half[0].starts_with("╭▐󰖲  nvim src/pane.rs"),
             "integrated half-block corners: {}",
             integrated_half[0]
         );
         assert!(
-            integrated_half[0].ends_with('▌'),
+            integrated_half[0].ends_with("▌╮"),
             "integrated half-block right corner: {}",
             integrated_half[0]
         );
@@ -987,8 +987,7 @@ const BOTTOM: PaneId = 11;
 const ICON_X: u16 = 2;
 
 const MODES: [PaneTitlebarMode; 2] = [PaneTitlebarMode::Border, PaneTitlebarMode::Integrated];
-/// Padded and Half own the seam row through separate composition paths.
-/// Round covers the generic capped path shared with Arrow, with inset corner junctions.
+/// Padded spans the seam. Unicode and Powerline caps leave corner junctions visible.
 const CAPS: [CapStyle; 3] = [CapStyle::Padded, CapStyle::Half, CapStyle::Round];
 
 /// Two tiles stacked top/bottom in merged-border mode, with `focused` holding the focus.
@@ -1064,8 +1063,8 @@ fn seam_titlebar_matches_the_in_frame_titlebar_layout() {
                 let seam_row_text = &lines[seam as usize];
                 let expected = top_row.replace(TOP_TITLE, BOTTOM_TITLE);
 
-                let owns_full_row = mode == PaneTitlebarMode::Integrated
-                    && matches!(title_style, CapStyle::Padded | CapStyle::Half);
+                let owns_full_row =
+                    mode == PaneTitlebarMode::Integrated && title_style == CapStyle::Padded;
                 if owns_full_row {
                     // The strip reproduces the frame's top-edge decoration, corner cells included.
                     assert_eq!(
@@ -1193,10 +1192,9 @@ fn side_by_side_tiles_below_a_seam_keep_their_titles_and_junction() {
                          seam row:\n{joined}"
                     );
                     // Inset strips leave the frame corners on the seam, so the column the two lower
-                    // tiles share still fuses into a `┬` with the divider below. Padded and Half
-                    // integrated titles own their corner cells instead, on a seam as off one.
-                    let owns_full_row = mode == PaneTitlebarMode::Integrated
-                        && matches!(title_style, CapStyle::Padded | CapStyle::Half);
+                    // tiles share still fuses into a `┬`. Only a padded strip owns the corners.
+                    let owns_full_row =
+                        mode == PaneTitlebarMode::Integrated && title_style == CapStyle::Padded;
                     if !owns_full_row {
                         assert!(
                             seam.contains('┬'),

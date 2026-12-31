@@ -1405,26 +1405,10 @@ mod tests {
                 {
                     use tui_lipan::host::NativePrimitive;
                     if title == Integrated {
-                        // The half blocks own the top row. Both rails of the default
-                        // double frame meet them from below, with the outside edge at 5 px.
                         let float = frame.surfaces.iter().find(|s| s.shadow.is_some()).unwrap();
-                        let width = f32::from(float.cells.width()) * 10.;
-                        assert!(!float.primitives.iter().any(|op| matches!(op,
-                            NativePrimitive::Box { clip, stroke: Some(_), .. } if clip.y < 20.
-                        )));
-                        for inset in [5., 7.] {
-                            for x in [inset, width - inset - 1.] {
-                                assert!(
-                                    float.primitives.iter().any(|op| matches!(op,
-                                        NativePrimitive::Box { rect, clip, stroke: Some(_), .. }
-                                        if clip.x <= x && x < clip.x + clip.width && clip.y == 20.
-                                            && rect.x == inset && rect.width == width - 2. * inset
-                                    )),
-                                    "missing rail under the cap at x={x}"
-                                );
-                            }
-                        }
-                        continue;
+                        let cells = float.cells;
+                        assert_eq!(cells.cell(1, 0).unwrap().symbol(), "▐");
+                        assert_eq!(cells.cell(cells.width() - 2, 0).unwrap().symbol(), "▌");
                     }
                     // In a 10 px cell, the tile's stroke runs through x=5 and the float
                     // keeps its outline at the edge of its own surface.

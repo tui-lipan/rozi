@@ -178,8 +178,9 @@ the title's ends. `round` and `arrow` use [Nerd Font](https://www.nerdfonts.com/
 With desktop pane effects and **Separate** borders, **Bar** leaves a small gap above the frame
 by default. Turn off **Detached bar** in **Settings → Desktop → Window** to join the bar to the
 frame. Either way, **Bar** uses one extra row. Choose **Integrated** for a joined title that
-shares the top border row. This works with solid and dashed borders. Borders with a theme
-gradient keep their terminal spacing.
+shares the top border row. On both solid and dashed frames, **Integrated** puts the title caps
+inside the corners. Choose `padded` to fill the whole row. Borders with a theme gradient keep
+their terminal spacing.
 
 ```toml
 [pane]

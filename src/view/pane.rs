@@ -1057,12 +1057,12 @@ fn title_cap_glyph_style(title_bg: Paint, cap_bg: Paint) -> Style {
     .contrast_policy(ContrastPolicy::Off)
 }
 
-/// The filled title strip shared by the integrated, inset, and divider layouts: `Padded` is a flush
-/// band with blank side padding, while the cap styles paint the titlebar color as end caps over
-/// `cap_bg` so the row reads as a pill.
+/// Integrated titles share the same strip in frames, on dividers and on merged seams.
+/// A padded strip spans the corners on a seam, so it needs an extra cell of padding there.
 fn filled_title_row(
     fill_style: Style,
     caps: Option<(char, char)>,
+    padded_inset: u16,
     title_bg: Paint,
     cap_bg: Paint,
     title_text: Element,
@@ -1072,7 +1072,7 @@ fn filled_title_row(
         None => {
             let mut row = HStack::new()
                 .style(fill_style)
-                .padding((0, 1))
+                .padding((0, padded_inset))
                 .width(Length::Flex(1))
                 .height(Length::Px(1))
                 .child(title_text);
@@ -1171,6 +1171,7 @@ pub(crate) fn divider_title_element(
             let title_row = filled_title_row(
                 title_bar_fill_style,
                 title_cap_style(ctx).chars(),
+                1,
                 title_bar_bg,
                 frame_bg,
                 title_text,
@@ -1237,77 +1238,19 @@ pub(crate) fn seam_title_element(
                 .height(Length::Px(1))
                 .into();
             let badge = parts.badge.map(|badge| format!(" {badge}"));
-            let title_text: Element =
-                match title_trailer(ctx, pane, badge, parts.text_style, parts.marker) {
-                    None => title_text,
-                    Some(trailer) => HStack::new()
-                        .width(Length::Flex(1))
-                        .height(Length::Px(1))
-                        .child(title_text)
-                        .child(trailer)
-                        .into(),
-                };
-            let cap_style = title_cap_glyph_style(parts.title_bg, parts.frame_bg);
-            let cap = |glyph: char| -> Element {
-                Text::new(String::from(glyph))
-                    .style(cap_style)
-                    .width(Length::Px(1))
-                    .height(Length::Px(1))
-                    .into()
-            };
-            let (inset, row): (f32, Element) = match title_style.chars() {
-                // `integrated_titlebar_top_edge` paints the corner cells in the title color too, so
-                // the strip owns the whole row. Padding 2 lands the text exactly where the frame's
-                // header (inset 1 past the corner, padded 1) would have put it.
-                None => (
-                    0.0,
-                    HStack::new()
-                        .style(parts.fill_style)
-                        .padding((0, 2))
-                        .width(Length::Flex(1))
-                        .height(Length::Px(1))
-                        .child(title_text)
-                        .into(),
-                ),
-                // `integrated_half_titlebar_top_edge` turns the corner cells into half-block caps.
-                Some((left, right)) if title_style == CapStyle::Half => (
-                    0.0,
-                    HStack::new()
-                        .width(Length::Flex(1))
-                        .height(Length::Px(1))
-                        .child(cap(left))
-                        .child(
-                            HStack::new()
-                                .style(parts.fill_style)
-                                .padding((0, 0, 0, 1))
-                                .width(Length::Flex(1))
-                                .height(Length::Px(1))
-                                .child(title_text),
-                        )
-                        .child(cap(right))
-                        .into(),
-                ),
-                // Round and arrow caps sit inside the frame's corner glyphs, which stay on the seam
-                // and keep fusing with the neighbours' borders - so inset past them.
-                Some((left, right)) => (
-                    1.0,
-                    HStack::new()
-                        .width(Length::Flex(1))
-                        .height(Length::Px(1))
-                        .child(cap(left))
-                        .child(
-                            HStack::new()
-                                .style(parts.fill_style)
-                                .width(Length::Flex(1))
-                                .height(Length::Px(1))
-                                .child(title_text),
-                        )
-                        .child(cap(right))
-                        .into(),
-                ),
-            };
+            let caps = title_style.chars();
+            let row = filled_title_row(
+                parts.fill_style,
+                caps,
+                2,
+                parts.title_bg,
+                parts.frame_bg,
+                title_text,
+                title_trailer(ctx, pane, badge, parts.text_style, parts.marker),
+            );
             Some(SeamTitle {
-                inset,
+                // Leave corner junctions visible beside every glyph cap.
+                inset: if caps.is_some() { 1.0 } else { 0.0 },
                 element: title_region(ctx, pane).child(row).into(),
             })
         }
@@ -1328,16 +1271,6 @@ fn integrated_titlebar_top_edge(bg: Paint) -> EdgeDecoration {
                 .bg(bg)
                 .contrast_policy(ContrastPolicy::Off),
         )
-}
-
-/// Half-block integrated titles use their caps as the frame's corner cells rather than placing
-/// them inside rounded/plain corners. The header paints the colored span between these caps.
-fn integrated_half_titlebar_top_edge(title_bg: Paint, frame_bg: Paint) -> EdgeDecoration {
-    EdgeDecoration::new(Edge::Top)
-        .glyph(DecorationGlyph::Custom(' '))
-        .cap_start(DecorationGlyph::Custom('▐'))
-        .cap_end(DecorationGlyph::Custom('▌'))
-        .style(title_cap_glyph_style(title_bg, frame_bg))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1896,44 +1829,20 @@ pub(crate) fn pane_element(
                     title_bar_text_style,
                     marker,
                 );
-                let title_style = title_cap_style(ctx);
-                let title_row: Element = match title_style.chars() {
-                    // The frame's own top-edge decoration draws the half-block caps as its corner
-                    // cells, so the header only pads past the left one.
-                    Some(_) if title_style == CapStyle::Half && show_border => {
-                        let mut row = HStack::new()
-                            .style(title_bar_fill_style)
-                            .padding((0, 0, 0, 1))
-                            .width(Length::Flex(1))
-                            .height(Length::Px(1))
-                            .child(title_text);
-                        if let Some(badge_text) = badge_text {
-                            row = row.child(badge_text);
-                        }
-                        row.into()
-                    }
-                    // With a frame, keep its corner glyphs visible by placing caps immediately
-                    // inside them. Without one, the caps become the header's own outer cells.
-                    caps => filled_title_row(
-                        title_bar_fill_style,
-                        caps,
-                        title_bar_bg,
-                        frame_bg,
-                        title_text,
-                        badge_text,
-                    ),
-                };
+                let caps = title_cap_style(ctx).chars();
+                let title_row = filled_title_row(
+                    title_bar_fill_style,
+                    caps,
+                    1,
+                    title_bar_bg,
+                    frame_bg,
+                    title_text,
+                    badge_text,
+                );
                 let header: Element = title_region(ctx, pane).child(title_row).into();
                 body = body.title_content(header);
-                if show_border {
-                    body = match title_style {
-                        CapStyle::Padded => {
-                            body.decoration(integrated_titlebar_top_edge(title_bar_bg))
-                        }
-                        CapStyle::Half => body
-                            .decoration(integrated_half_titlebar_top_edge(title_bar_bg, frame_bg)),
-                        _ => body,
-                    };
+                if show_border && caps.is_none() {
+                    body = body.decoration(integrated_titlebar_top_edge(title_bar_bg));
                 }
             }
             // A row of the frame's interior rather than a header, so the title is never on the

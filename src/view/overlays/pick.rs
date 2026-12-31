@@ -287,8 +287,13 @@ pub(crate) fn pick_overlay(ctx: &Context<AppRoot>) -> Element {
     if pick.multi {
         let marks = page.marked.clone();
         let accent = fg_only(&ctx.state.theme.accent);
+        // Keep the same modal tree as the first mark appears and the last disappears.
+        let count = match marks.len() {
+            0 => String::new(),
+            n => format!("{n} marked"),
+        };
         palette = palette
-            .header_right(format!("{} marked", marks.len()))
+            .header_right(count)
             .item_gutter(Arc::new(move |item, _| {
                 let marked = marks.iter().any(|id| id == item.value.id.as_ref());
                 Some(tui_lipan::ListItemGutter::from_spans([Span::new(

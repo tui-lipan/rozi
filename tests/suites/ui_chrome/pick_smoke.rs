@@ -557,6 +557,25 @@ fn a_tabbed_picker_switches_pages_and_keeps_each_filter() {
 }
 
 #[test]
+fn the_count_disappears_with_the_last_mark_without_resetting_the_filter() {
+    rozi::test_support::on_large_stack(|| {
+        let (mut ui, rx) = pick_backend(100, 30);
+        ui.state_mut().pick.as_mut().unwrap().multi = true;
+        type_query(&mut ui, "feat");
+        assert!(!rendered_lines(&mut ui).contains("marked"));
+        for marked in [true, false] {
+            ui.send_key(KeyEvent::new(KeyCode::Char('t'), KeyMods::CTRL))
+                .unwrap();
+            let frame = rendered_lines(&mut ui);
+            assert_eq!(frame.contains("marked"), marked);
+            assert!(!frame.contains("main"));
+        }
+        press(&mut ui, KeyCode::Enter);
+        assert_eq!(rx.try_recv().unwrap().trim(), r#"{"selected":"feat/x"}"#);
+    });
+}
+
+#[test]
 fn marks_follow_the_visible_order_and_submit_on_a_disabled_row_or_no_matches() {
     for filter in [false, true] {
         rozi::test_support::on_large_stack(move || {

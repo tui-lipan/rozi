@@ -36,12 +36,14 @@ jobs:
             --title "$PR_TITLE" \
             --body-file "$RUNNER_TEMP/pr-body.md"
 
-      # A pull request that changes the version prepares a release, and carries its notes. The first
-      # parent of the merge commit is the base, so every change already on master needs its entry.
+      # Check master plus the future squash. A migration heading in the body can itself require a link.
       - name: Check the notes of a release pull request
         env:
           GH_TOKEN: ${{ github.token }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           python3 tools/release/release_notes.py check-release \
             --repository "$GITHUB_REPOSITORY" \
-            --base HEAD^1
+            --base HEAD^1 --title "$PR_TITLE" --pr-number "$PR_NUMBER" \
+            --body-file "$RUNNER_TEMP/pr-body.md"

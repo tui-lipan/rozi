@@ -27,6 +27,7 @@ on:
       - "src/ops/release_notes.rs"
       - "tests/fixtures/release-notes.md"
       - "tests/fixtures/earlier-release-notes/**"
+      - "tools/ci/release_scope.py"
       - "tools/release/release_notes.py"
       - "tools/release/tests/test_release_notes.py"
   workflow_dispatch:
@@ -64,21 +65,27 @@ jobs:
   # cargo-deny, and the NetBSD cross-check) before spending time on release-only work.
   release_source:
     name: verify release source
+    outputs:
+      metadata_only: ${{ steps.scope.outputs.metadata_only }}
     runs-on: ubuntu-latest
     permissions:
       actions: read
       contents: read
     steps:
-      - name: Explain non-release invocation
-        if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/v')
-        run: echo "Exact master CI verification applies only to pushed release tags."
-
-      - name: Check out full history
-        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
           persist-credentials: false
+
+      - name: Check for a version-only pull request
+        id: scope
+        if: github.event_name == 'pull_request'
+        run: |
+          metadata_only=$(python3 tools/ci/release_scope.py HEAD^1 HEAD)
+          echo "metadata_only=$metadata_only" >> "$GITHUB_OUTPUT"
+          if [[ "$metadata_only" == true ]]; then
+            echo "Version and release files only. Packaging runs on the tag." >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Require exact tagged commit to have passed master CI
         if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
@@ -190,12 +197,13 @@ jobs:
 
   # Packaging waits for the source check and, on a tag, for the release notes, which every payload
   # embeds for its What's new dialog. A pull request or manual run generates no notes, so it embeds
-  # `tests/fixtures/release-notes.md` instead and packages every target without a test matrix.
+  # fixtures instead. PRs limited to version bumps, notes and wire fixtures skip the preview.
   package:
     name: package ${{ matrix.target }}
     needs: [release_source, release_notes]
     if: >-
       ${{ !cancelled() && needs.release_source.result == 'success' &&
+      needs.release_source.outputs.metadata_only != 'true' &&
       (needs.release_notes.result == 'success' || needs.release_notes.result == 'skipped') }}
     runs-on: ${{ matrix.os }}
     strategy:
@@ -317,15 +325,13 @@ jobs:
                 cargo build --locked --release --target "${{ matrix.target }}"
                 chown -R "$BUILD_UID:$BUILD_GID" target
               '
+          elif [[ "${{ matrix.archive }}" == zip ]]; then
+            # One feature set compiles the library once for all three binaries.
+            cargo build --locked --release --target "${{ matrix.target }}" \
+              --features windows-launcher --bin rozi --bin rozi-launcher --bin rozi-desktop-launcher
           else
             cargo build --locked --release --target "${{ matrix.target }}"
           fi
-
-      - name: Build Windows launcher
-        if: matrix.archive == 'zip'
-        run: >
-          cargo build --locked --release --target ${{ matrix.target }}
-          --features windows-launcher --bin rozi-launcher
 
       - name: Smoke-test payload version
         shell: bash
@@ -578,6 +584,15 @@ jobs:
               exit 1
           }
 
+      - name: Upload the matching Windows desktop launcher
+        if: matrix.archive == 'zip'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-desktop-launcher
+          path: target/${{ matrix.target }}/release/rozi-desktop-launcher.exe
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload immutable final archive
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -680,21 +695,16 @@ jobs:
           overwrite: false
           retention-days: 14
 
-  desktop_installers:
-    name: package desktop installer ${{ matrix.target }}
-    needs: [package, release_notes]
-    # A preview can use its target's archive even if an unrelated matrix job failed.
-    # Tag builds still require the complete CLI matrix for publication.
+  # Start both expensive compilations together. Only the installer needs the finished CLI.
+  desktop_build:
+    name: build desktop ${{ matrix.target }}
+    needs: [release_source, release_notes]
     if: >-
-      ${{ !cancelled() && (needs.package.result == 'success' ||
-      (github.event_name != 'push' && needs.package.result != 'skipped')) &&
+      ${{ !cancelled() && needs.release_source.result == 'success' &&
+      needs.release_source.outputs.metadata_only != 'true' &&
       (needs.release_notes.result == 'success' || needs.release_notes.result == 'skipped') }}
     runs-on: ${{ matrix.os }}
-    environment: ${{ github.event_name == 'push' && 'release' || 'desktop-preview' }}
-    permissions:
-      actions: read
-      contents: read
-    strategy:
+    strategy: &native-installers
       fail-fast: false
       matrix:
         include:
@@ -724,12 +734,6 @@ jobs:
           toolchain: "1.96"
           targets: ${{ matrix.target }}
 
-      - name: Download the matching CLI archive
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: archive-${{ matrix.target }}
-          path: cli-archive
-
       - name: Download release notes
         if: needs.release_notes.result == 'success'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -737,16 +741,13 @@ jobs:
           name: release-notes
           path: release-notes
 
-      - name: Build the native window and stage its matching CLI
-        id: build
+      - name: Build the native window
         shell: bash
         env:
-          ARCHIVE: ${{ matrix.archive }}
           NOTES_RESULT: ${{ needs.release_notes.result }}
         run: |
           set -euo pipefail
           if [[ "$NOTES_RESULT" == success ]]; then
-            version="${GITHUB_REF_NAME#v}"
             if grep -q '^## ' release-notes/release-notes.md; then
               export ROZI_RELEASE_NOTES=release-notes/release-notes.md
             fi
@@ -754,29 +755,81 @@ jobs:
               export ROZI_EARLIER_RELEASE_NOTES=release-notes/earlier-release-notes
             fi
           else
-            version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
             export ROZI_RELEASE_NOTES=tests/fixtures/release-notes.md
             export ROZI_EARLIER_RELEASE_NOTES=tests/fixtures/earlier-release-notes
           fi
-          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if [[ "$ARCHIVE" == tar.gz ]]; then
+          if [[ "$RUNNER_OS" == macOS ]]; then
             export MACOSX_DEPLOYMENT_TARGET=13.0
           fi
           cargo build --manifest-path desktop/Cargo.toml --locked --release \
             --target "$TARGET"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: native-window-${{ matrix.target }}
+          path: desktop/target/${{ matrix.target }}/release/rozi-desktop${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: error
+          retention-days: 14
+
+  desktop_installers:
+    name: package desktop installer ${{ matrix.target }}
+    needs: [package, desktop_build]
+    if: >-
+      ${{ !cancelled() && needs.package.result == 'success' && needs.desktop_build.result == 'success' }}
+    runs-on: ${{ matrix.os }}
+    environment: ${{ github.event_name == 'push' && 'release' || 'desktop-preview' }}
+    permissions:
+      actions: read
+      contents: read
+    strategy: *native-installers
+    env:
+      TARGET: ${{ matrix.target }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the matching CLI archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archive-${{ matrix.target }}
+          path: cli-archive
+
+      - name: Download the matching desktop binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-window-${{ matrix.target }}
+          path: payload
+
+      - name: Download the Windows desktop launcher
+        if: matrix.installer == 'msi'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-desktop-launcher
+          path: payload
+
+      - name: Stage and check the matching binaries
+        id: build
+        shell: bash
+        env:
+          ARCHIVE: ${{ matrix.archive }}
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
           stem="rozi-$version-$TARGET"
-          mkdir cli payload
+          mkdir cli
           if [[ "$ARCHIVE" == zip ]]; then
-            cargo build --locked --release --target "$TARGET" \
-              --features windows-launcher --bin rozi-desktop-launcher
             7z x "cli-archive/$stem.zip" -ocli >/dev/null
-            cp "desktop/target/$TARGET/release/rozi-desktop.exe" "cli/$stem/rozi.exe" payload/
-            cp "target/$TARGET/release/rozi-desktop-launcher.exe" payload/
-            cp "cli/$stem/conpty.dll" "cli/$stem/OpenConsole.exe" payload/
+            cp "cli/$stem/rozi.exe" "cli/$stem/conpty.dll" "cli/$stem/OpenConsole.exe" payload/
             suffix=.exe
           else
             tar -xzf "cli-archive/$stem.tar.gz" -C cli
-            cp "desktop/target/$TARGET/release/rozi-desktop" "cli/$stem/rozi" payload/
+            cp "cli/$stem/rozi" payload/
+            chmod +x payload/rozi-desktop
             suffix=
           fi
           "payload/rozi-desktop$suffix" --version | grep -Fx "rozi $version"
@@ -950,7 +1003,7 @@ jobs:
 
   sign_release:
     name: sign verified release
-    needs: [release_source, release_scripts, package, release_notes, desktop_package, desktop_installers]
+    needs: [release_source, release_scripts, package, release_notes, desktop_package, desktop_build, desktop_installers]
     if: >-
       !cancelled()
       && github.event_name == 'push'
@@ -958,9 +1011,10 @@ jobs:
       && needs.release_source.result == 'success'
       && needs.release_scripts.result == 'success'
       && needs.package.result == 'success'
+      && needs.desktop_build.result == 'success'
       && needs.desktop_installers.result == 'success'
       && needs.release_notes.result == 'success'
-      && (needs.desktop_package.result == 'success' || needs.desktop_package.result == 'skipped')
+      && needs.desktop_package.result == 'success'
     runs-on: ubuntu-latest
     environment:
       name: release

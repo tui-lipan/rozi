@@ -5,8 +5,8 @@ model: openai/gpt-6-luna#low
 ---
 
 Create `release-notes.md` from `release-notes-input.md`.
-If `release-notes.md` already exists, ignore its contents completely. Do not preserve, merge, or
-reuse its text.
+On a retry, read the rejected `release-notes.md` if it exists. Repair the listed problems in
+place, preserving correct entries and their links. Check the entire result against the input.
 
 The input already contains the exact FROM and TO tags and commits, the candidate commits with
 subjects, links, summaries, and changed paths, and the commits conservatively excluded as obvious

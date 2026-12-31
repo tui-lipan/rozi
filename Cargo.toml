@@ -256,6 +256,17 @@ strip = false
 # an I/O bottleneck. Test names remain symbolized without source-level debugger information.
 debug = 0
 
+# Optimize cached dependencies for rendering, wire JSON and pattern matching while keeping
+# debug assertions enabled in tests.
+[profile.test.package.tui-lipan]
+opt-level = 1
+
+[profile.test.package.serde_json]
+opt-level = 2
+
+[profile.test.package.regex-lite]
+opt-level = 2
+
 [profile.dev-fast]
 inherits = "dev"
 opt-level = 2

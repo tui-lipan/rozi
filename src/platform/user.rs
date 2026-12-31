@@ -293,11 +293,15 @@ mod unix_impl {
     }
 }
 
-/// The local machine's hostname, used to tell a *local* OSC 7 working directory (which a pane may
-/// be spawned into) from a *remote* one over SSH (which is displayable but never spawnable).
-///
-/// `None` when the platform cannot report one - callers must then treat any OSC 7 report carrying a
-/// host component as remote, which is the safe direction to fail.
+/// Whether a terminal-reported directory or file link names this machine.
+/// If the local hostname is unknown, reject other names without a DNS lookup.
+pub(crate) fn is_local_host(host: &str) -> bool {
+    host.is_empty()
+        || host.eq_ignore_ascii_case("localhost")
+        || hostname().is_some_and(|local| local.eq_ignore_ascii_case(host))
+}
+
+/// The local machine's hostname, if the platform can report one.
 pub fn hostname() -> Option<String> {
     static HOSTNAME: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
     HOSTNAME.get_or_init(resolve_hostname).clone()

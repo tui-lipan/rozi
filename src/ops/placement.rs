@@ -1092,6 +1092,12 @@ fn worker_exited(
     let Some(process) = ctx.state.extension_runtime.processes.remove(&worker) else {
         return Update::none();
     };
+    if matches!(process.purpose, WorkerPurpose::Command { .. })
+        && let HostKey::Remote(target) = &process.host
+        && Some(target) == ctx.state.current().remote_target.as_ref()
+    {
+        crate::update::sidebar::bump_git_refresh(&mut ctx.state.sidebar);
+    }
     match process.purpose {
         WorkerPurpose::Service { key } => {
             service_exited(ctx, &key, worker, code, killed);
@@ -1223,12 +1229,8 @@ pub(crate) fn placed_command(
 /// The directory a process on the session on screen's host starts in: the focused pane's, as that
 /// host sees it.
 fn session_cwd(state: &State) -> SpawnCwd {
-    let path = if state.current().remote_host.is_some() {
-        crate::pane::lifecycle::focused_spawn_cwd(state)
-    } else {
-        crate::pane::lifecycle::focused_local_cwd(state)
-    };
-    path.map_or(SpawnCwd::Inherit, |path| SpawnCwd::Host { path })
+    crate::pane::lifecycle::session_spawn_cwd(state)
+        .map_or(SpawnCwd::Inherit, |path| SpawnCwd::Host { path })
 }
 
 /// Run a command placed on the active session: on the host of the session on screen, in its
@@ -1555,12 +1557,39 @@ mod tests {
     use crate::extension_runtime::protocol::Launch;
     use crate::session::remote::RemoteTarget;
     use crate::state::{PendingLaunch, WorkerBinding};
-    use tui_lipan::TestBackend;
+    use tui_lipan::{FloatRect, TestBackend};
 
     const DIGEST: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 
     fn host(name: &str) -> HostKey {
         HostKey::Remote(RemoteTarget::Alias(name.to_string()))
+    }
+
+    #[test]
+    fn placed_commands_follow_the_scratchpad_only_for_local_sessions() {
+        let mut state = State::new(crate::config::Config::default(), Theme::default());
+        let mut scratch = crate::state::Pane::new_local(101, 100, FloatRect::default());
+        scratch.terminal.cwd = Some("/client".into());
+        state.scratch.panes.push(scratch);
+        state.scratch.focused_pane = Some(101);
+        state.scratch_visible = true;
+        assert_eq!(
+            session_cwd(&state),
+            SpawnCwd::Host {
+                path: "/client".into()
+            }
+        );
+
+        state.current_mut().remote_host = Some("pc".into());
+        state.current_mut().workspaces[0].panes[0].identity.cwd = None;
+        assert_eq!(session_cwd(&state), SpawnCwd::Inherit);
+        state.current_mut().workspaces[0].panes[0].terminal.cwd = Some("/remote/repo".into());
+        assert_eq!(
+            session_cwd(&state),
+            SpawnCwd::Host {
+                path: "/remote/repo".into()
+            }
+        );
     }
 
     /// Two hosts, each with a launch of the same bundle waiting to stage.
@@ -1675,6 +1704,34 @@ mod tests {
                 event: RuntimeEvent::Message(message),
             })
             .unwrap();
+    }
+
+    #[test]
+    fn placed_command_exit_refreshes_only_the_visible_remote_tree() {
+        crate::test_support::on_large_stack(|| {
+            let (mut backend, on_pc, on_server) = two_hosts();
+            backend.state_mut().current_mut().remote_host = Some("pc".into());
+            backend.dispatch(crate::Msg::SidebarTreeFocused).unwrap();
+            let before = backend.state().sidebar.git_refresh_token;
+            for (host, epoch, worker) in [("server", 2, on_server), ("pc", 1, on_pc)] {
+                report(
+                    &mut backend,
+                    host,
+                    epoch,
+                    Message::Exited {
+                        worker: worker.0,
+                        code: Some(0),
+                        killed: false,
+                        timed_out: false,
+                        output: None,
+                    },
+                );
+                assert_eq!(
+                    backend.state().sidebar.git_refresh_token != before,
+                    host == "pc"
+                );
+            }
+        });
     }
 
     /// The same bundle staging on two hosts: one host failing it fails only its own launch.

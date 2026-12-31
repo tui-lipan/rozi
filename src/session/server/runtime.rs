@@ -4824,8 +4824,11 @@ fn resolve_cwd(
 ) -> (Option<String>, Option<String>, PaneCwdSource) {
     let reported = reported.and_then(|reported| {
         let path = decode_reported_path(reported)?;
-        let host = (!is_local_host(reported.host.as_deref()))
-            .then(|| reported.host.as_deref().unwrap_or_default().to_string());
+        let host = reported
+            .host
+            .as_deref()
+            .filter(|host| !crate::platform::user::is_local_host(host))
+            .map(str::to_owned);
         Some((path, host))
     });
     if let Some((path, Some(host))) = reported {
@@ -4897,20 +4900,6 @@ fn cwd_unchanged(candidate: &Option<String>, current: &Option<String>) -> bool {
 /// rule and the Windows drive-letter/UNC rules.
 fn decode_reported_path(reported: &TerminalWorkingDirectory) -> Option<String> {
     crate::platform::paths::normalize_reported_cwd(reported.path_str()?)
-}
-
-/// Whether an `OSC 7` `host` component names this machine (`None`/empty/`localhost` always count
-/// as local). Falls back to treating an unresolvable local hostname as "not local" - the safer
-/// direction, since it only means a genuinely local report loses its `ShellReport` tier rather
-/// than a remote one being mistaken for local.
-fn is_local_host(host: Option<&str>) -> bool {
-    match host {
-        None => true,
-        Some(host) if host.is_empty() || host.eq_ignore_ascii_case("localhost") => true,
-        Some(host) => {
-            crate::platform::user::hostname().is_some_and(|local| local.eq_ignore_ascii_case(host))
-        }
-    }
 }
 
 #[cfg(test)]

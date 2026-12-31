@@ -911,7 +911,10 @@
             "items": {
               "enum": [
                 "pane",
-                "empty-workspace"
+                "empty-workspace",
+                "file",
+                "directory",
+                "git-file"
               ]
             }
           },

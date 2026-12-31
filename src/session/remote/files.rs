@@ -115,7 +115,7 @@ fn read(request: &Request, home: Option<&Path>, max: u64) -> Result<(String, Vec
     let path = if request.url {
         url::Url::parse(shown)
             .ok()
-            .and_then(|url| url.to_file_path().ok())
+            .and_then(|url| crate::platform::paths::local_file_url_path(&url))
             .ok_or_else(|| format!("{shown} does not name a file on this host"))?
     } else {
         crate::platform::paths::absolute_shown_path(
@@ -182,5 +182,17 @@ mod tests {
             read_shown(url.as_str(), false, 5).map(|(name, _)| name),
             Ok("plot.png".into())
         );
+        #[cfg(unix)]
+        {
+            let mut named = url;
+            let host = crate::platform::user::hostname().unwrap();
+            named.set_host(Some(&host)).unwrap();
+            assert_eq!(
+                read_shown(named.as_str(), false, 5),
+                Ok(("plot.png".into(), b"12345".to_vec()))
+            );
+            named.set_host(Some(&format!("{host}.invalid"))).unwrap();
+            assert!(read_shown(named.as_str(), false, 5).is_err());
+        }
     }
 }

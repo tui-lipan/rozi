@@ -108,8 +108,8 @@ pane or choose a layout. Panes and backgrounds also offer [Launch pane](agents.m
 for agents and saved commands. [Sidebar tabs and rows](sidebar.md) and the Sessions and Agents
 pickers have menus too.
 
-Add your own rows to the pane and empty-workspace menus with
-[`[[context_menus]]`](configuration.md#context_menus); extensions can add rows as well. Turn menus off or change the modifier under
+Add rows to pane, empty workspace, Files, and Git menus with
+[`[[context_menus]]`](configuration.md#context_menus) or an extension. Turn menus off or change the modifier under
 [`[mouse]`](configuration.md#mouse).
 
 ## Select, copy, and paste

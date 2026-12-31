@@ -103,6 +103,16 @@ pub(crate) fn tree_activate(
             _ => None,
         });
     action.map_or_else(Update::none, |action| {
+        if ctx.state.scratch_visible
+            && ctx.state.current().remote_host.is_some()
+            && matches!(action, crate::config::UserCommandAction::Run { .. })
+        {
+            return crate::pane::pty_events::notify_info(
+                ctx,
+                "Close the scratchpad to run this command on the remote host",
+            )
+            .update();
+        }
         // `send` gets the path substituted as literal keystrokes. `run`/`popup` never do — a path
         // comes from the filesystem and must not compose a command line — so they receive it as
         // `$ROZI_FILE` instead, which a shell expands as one word inside quotes.
@@ -218,7 +228,10 @@ pub(crate) fn tree_changes_listed(
         return Update::full();
     }
     ctx.state.sidebar.tree_changes_error = None;
-    ctx.state.sidebar.tree_changes = changes.into_iter().map(wire_change_to_widget).collect();
+    ctx.state.sidebar.tree_changes = changes
+        .into_iter()
+        .map(|change| wire_change_to_widget(&root, change))
+        .collect();
     ctx.state.sidebar.tree_changes_root = Some(root);
     Update::full()
 }
@@ -240,8 +253,19 @@ fn wire_entry_to_widget(entry: crate::session::protocol::WireDirEntry) -> FileTr
     out
 }
 
-fn wire_change_to_widget(change: crate::session::protocol::WireChange) -> FileTreeChange {
-    FileTreeChange::new(change.path, wire_state_to_status(change.state)).staged(change.staged)
+fn wire_change_to_widget(
+    root: &str,
+    change: crate::session::protocol::WireChange,
+) -> FileTreeChange {
+    // Both tabs share this scan. Absolute paths let FileTree ignore changes outside
+    // a narrower Files root instead of interpreting them relative to that root.
+    let path = format!("{}/{}", root.trim_end_matches('/'), change.path);
+    let entry = FileTreeChange::new(path, wire_state_to_status(change.state)).staged(change.staged);
+    if change.path.ends_with('/') {
+        entry.kind(tui_lipan::FileKind::Directory)
+    } else {
+        entry
+    }
 }
 
 fn wire_state_to_change(state: crate::session::protocol::WireChangeState) -> GitChangeState {
@@ -275,7 +299,7 @@ pub(crate) fn request_repository_refresh(ctx: &mut Context<AppRoot>) {
     bump_git_refresh(sidebar);
 }
 
-fn bump_git_refresh(sidebar: &mut crate::state::SidebarState) {
+pub(crate) fn bump_git_refresh(sidebar: &mut crate::state::SidebarState) {
     sidebar.git_refresh_token = sidebar.git_refresh_token.wrapping_add(1);
 }
 
@@ -294,27 +318,25 @@ pub(crate) fn sync_tree_roots(ctx: &mut Context<AppRoot>) {
     // client sees a stale epoch, roots the tree, and the tree asks through that client. A tree
     // rooted with no client would send its requests nowhere, and it would wait on them forever.
     let view = ctx.state.session_view_revision;
-    let offline =
-        ctx.state.current().remote_host.is_some() && ctx.state.current().session_client.is_none();
+    let remote = ctx.state.current().remote_host.is_some();
+    let offline = remote && ctx.state.current().session_client.is_none();
     if offline && ctx.state.sidebar.tree_source_view == Some(view) {
         return;
     }
     // Compared as a borrow: this runs per message, including output from off-screen panes that the
     // session handler deliberately makes free, so the steady state must not allocate.
-    // Under `--remote` the tree roots at the server's path, not a local one, so this follows
-    // `server_cwd_ref`. The repository walk stays local-only: `.git` cannot be probed across the
-    // link, and `root_for` already falls back to the cwd when there is no repo root.
+    let pane = crate::pane::lifecycle::spawn::focused_server_pane(&ctx.state).filter(|_| !offline);
+    let cwd = pane.and_then(|pane| pane.server_cwd_ref());
+    let repo = pane
+        .filter(|pane| pane.terminal.cwd_host.is_none())
+        .and_then(|pane| pane.terminal.project_root.as_deref());
     let source_changed = ctx.state.sidebar.tree_source_epoch != Some(ctx.state.runtime_epoch)
         || ctx.state.sidebar.tree_source_view != Some(view);
-    if source_changed
-        || crate::pane::lifecycle::focused_server_cwd_ref(&ctx.state)
-            != ctx.state.sidebar.tree_cwd.as_deref()
-    {
-        let cwd = crate::pane::lifecycle::focused_server_cwd_ref(&ctx.state)
-            .filter(|_| !offline)
-            .map(str::to_string);
-        ctx.state.sidebar.tree_repo = if ctx.state.current().remote_host.is_some() {
-            None
+    let directory_changed = source_changed || cwd != ctx.state.sidebar.tree_cwd.as_deref();
+    if directory_changed || (remote && repo != ctx.state.sidebar.tree_repo.as_deref()) {
+        let cwd = cwd.map(str::to_owned);
+        ctx.state.sidebar.tree_repo = if remote {
+            repo.map(str::to_owned)
         } else {
             cwd.as_deref()
                 .and_then(crate::platform::paths::discover_project_root)
@@ -322,10 +344,11 @@ pub(crate) fn sync_tree_roots(ctx: &mut Context<AppRoot>) {
         ctx.state.sidebar.tree_cwd = cwd;
         ctx.state.sidebar.tree_source_epoch = (!offline).then_some(ctx.state.runtime_epoch);
         ctx.state.sidebar.tree_source_view = Some(view);
-        // A new root invalidates every server-served listing: paths under the old root will never
-        // be asked for again, and keeping them would leak one host's tree into another's.
-        ctx.state.sidebar.tree_listings.clear();
-        ctx.state.sidebar.tree_pending.clear();
+        // A repo-only update leaves the Files widget mounted with its requests outstanding.
+        if directory_changed {
+            ctx.state.sidebar.tree_listings.clear();
+            ctx.state.sidebar.tree_pending.clear();
+        }
         ctx.state.sidebar.tree_changes.clear();
         ctx.state.sidebar.tree_changes_root = None;
         ctx.state.sidebar.tree_changes_pending_root = None;
@@ -371,7 +394,12 @@ fn refresh_remote_tree(ctx: &mut Context<AppRoot>) {
     if token == ctx.state.sidebar.tree_server_token {
         return;
     }
-    let Some(root) = ctx.state.sidebar.tree_cwd.clone() else {
+    let Some(root) = ctx
+        .state
+        .sidebar
+        .tree_root(crate::config::SidebarTreeRoot::Repo)
+        .map(str::to_owned)
+    else {
         return;
     };
     let Some(client) = ctx.state.current().session_client.clone() else {

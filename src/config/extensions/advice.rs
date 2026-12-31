@@ -16,10 +16,9 @@ pub(crate) fn authoring_hints(info: &ExtensionInfo) -> Vec<String> {
     if let Ok(value) = toml::from_str::<toml::Value>(&text) {
         manifest_hints(&value, directory, &mut hints);
     }
-    if let Err(error) = toml::from_str::<ExtensionManifestFile>(&text)
-        && let Some(hint) = unknown_key_hint(error.message())
-    {
-        hints.push(hint);
+    match toml::from_str::<ExtensionManifestFile>(&text) {
+        Ok(manifest) => file_menu_hints(&manifest, &mut hints),
+        Err(error) => hints.extend(unknown_key_hint(error.message())),
     }
     for error in &info.errors {
         if let Some(hint) = error_hint(error, directory) {
@@ -29,6 +28,36 @@ pub(crate) fn authoring_hints(info: &ExtensionInfo) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     hints.retain(|hint| seen.insert(hint.clone()));
     hints
+}
+
+fn file_menu_hints(manifest: &ExtensionManifestFile, hints: &mut Vec<String>) {
+    use crate::config::MenuTarget;
+    for menu in &manifest.context_menus {
+        let Some(on) = &menu.on else { continue };
+        if !on
+            .iter()
+            .filter_map(|target| MenuTarget::parse(target))
+            .any(MenuTarget::is_file)
+        {
+            continue;
+        }
+        let entries = menu.entries.iter().flatten().map(|entry| &entry.command);
+        for id in menu.command.iter().chain(entries) {
+            if manifest.commands.iter().any(|command| {
+                command.id.as_deref().map(str::trim) == Some(id.as_str())
+                    && command.send.is_none()
+                    && command
+                        .placement
+                        .as_deref()
+                        .is_none_or(|p| p.trim() == "client")
+            }) {
+                hints.push(format!(
+                    "The command `{id}` runs on the client, so its file menu row is hidden in \
+                     remote sessions. Set `placement = \"active-session\"` on the command to show it there."
+                ));
+            }
+        }
+    }
 }
 
 fn manifest_hints(value: &toml::Value, directory: &Path, hints: &mut Vec<String>) {

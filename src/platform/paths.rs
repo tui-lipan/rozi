@@ -1364,6 +1364,26 @@ pub fn write_remote_file_copy(env: &PlatformEnv, name: &str, bytes: &[u8]) -> io
     Ok(path)
 }
 
+/// Decode a file link on the machine that owns the pane's files. Unix OSC 8 links can
+/// include this machine's name, which `to_file_path` rejects. Windows uses hosts for UNC paths.
+pub(crate) fn local_file_url_path(url: &url::Url) -> Option<PathBuf> {
+    if url.scheme() != "file" {
+        return None;
+    }
+    if cfg!(unix)
+        && let Some(host) = url.host_str()
+    {
+        if !super::user::is_local_host(host) {
+            return None;
+        }
+        let mut local = url.clone();
+        // Clearing the host can leave an empty domain that `to_file_path` still rejects.
+        local.set_host(Some("localhost")).ok()?;
+        return local.to_file_path().ok();
+    }
+    url.to_file_path().ok()
+}
+
 /// `path`, as a pane shows it, as an absolute path on this machine: `~` is `home` and a relative
 /// path starts at `cwd`. `None` when it is relative to something unknown.
 pub fn absolute_shown_path(

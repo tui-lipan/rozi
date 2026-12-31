@@ -1105,6 +1105,9 @@ fn a_guest_pane_runs_with_the_owner_shell_runner_and_environment() {
         ("ROZI_LINE", "3"),
         ("ROZI_COLUMN", "7"),
         ("ROZI_ROW_ID", "row-1"),
+        ("ROZI_SELECTION", "two words\n$literal"),
+        ("ROZI_MENU_TARGET", "pane"),
+        ("ROZI_MENU_ENTRY", "open-notes"),
     ];
     // What a client can name that would set up the process rather than tell the command something.
     let execution = [

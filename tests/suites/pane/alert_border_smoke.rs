@@ -267,6 +267,52 @@ fn alert_paint_chooses_between_the_frame_and_a_faint_content_tint() {
     });
 }
 
+#[test]
+fn filled_title_and_caps_breathe_with_the_alert_even_without_a_frame() {
+    use rozi::pane::chrome::PaneTitlebarMode;
+    use rozi::state::{PaneAlertPaint, ThemePreset};
+
+    rozi::test_support::on_deeper_stack(|| {
+        rozi::test_support::isolate_user_dirs();
+        for (mode, titlebar) in [
+            (PaneBorderMode::Merged, PaneTitlebarMode::Bar),
+            (PaneBorderMode::None, PaneTitlebarMode::Integrated),
+        ] {
+            let mut backend = backend(mode);
+            let state = backend.state_mut();
+            state.theme = ThemePreset::ROZI.theme();
+            state.config.pane.show_titles = true;
+            state.config.pane.titlebar = titlebar;
+            state.config.pane.title_style = tui_lipan::CapStyle::Half;
+            state.config.pane.highlight_focused_titlebar = false;
+            breathing_config(&mut backend, PaneAlertPaint::Border);
+            backend.render();
+            let base = Color::hex_u24(0x343858);
+            let alert = backend.state().theme.status.warning;
+            assert_eq!(backend.capture_frame().cells[22].bg, base);
+            block_second(&mut backend);
+            arm(&mut backend, std::time::Duration::ZERO);
+            for strength in [0.25, 0.10] {
+                if strength == 0.10 {
+                    first_turn(&mut backend);
+                    backend.advance(half_period(&backend));
+                    backend.pump().unwrap();
+                }
+                backend.render();
+                let frame = backend.capture_frame();
+                let expected = base.blend_toward(alert, strength);
+                assert_eq!(frame.cells[7].bg, base);
+                assert_eq!(frame.cells[22].bg, expected, "{mode:?} at {strength}");
+                assert_eq!(frame.cells[29].fg, expected, "right cap");
+                if mode == PaneBorderMode::Merged {
+                    let seam = frame.cells[..22].iter().find(|c| c.symbol == "▌").unwrap();
+                    assert_eq!((seam.fg, seam.bg), (base, expected));
+                }
+            }
+        }
+    });
+}
+
 /// Motion on, and the alert colors pinned, for a backend whose panes are about to breathe.
 fn breathing_config(backend: &mut TestBackend<AppRoot>, paint: rozi::state::PaneAlertPaint) {
     let state = backend.state_mut();

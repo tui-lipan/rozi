@@ -263,7 +263,7 @@ See [Layouts and panes](layouts-and-panes.md).
 | `detached_titlebar` | bool | `true` | Leaves a gap between the title and frame on panes with desktop effects. Set `false` to join them. Requires `titlebar = "bar"` and `border_mode = "separate"`. |
 | `border_mode` | string | `"separate"` | `"separate"`, `"merged"`, `"none"`, or `"dividers"`. |
 | `alert_border` | string | `"pulse"` | `"off"`, `"static"`, or `"pulse"`. Whether pane alerts show and whether they breathe. |
-| `alert_paint` | string | `"both"` | `"border"`, `"content"`, or `"both"`. `content` lays a faint wash of the alert color over the pane; it works in every `border_mode`. |
+| `alert_paint` | string | `"both"` | `"border"`, `"content"`, or `"both"`. `border` colors the frame and tints unfocused Bar and Integrated titles, even without a frame. `content` adds a faint wash over the terminal in every `border_mode`. |
 | `border_style` | string | `"rounded"` | Frame glyphs for tiled panes in framed modes. See the token list below. |
 | `float_border_style` | string | `"double"` | Same tokens as `border_style`. Floating panes and popups. |
 | `scratch_border_style` | string | `float_border_style` | Same tokens as `border_style`. Scratchpad panes. |
@@ -297,7 +297,7 @@ See [Layouts and panes](layouts-and-panes.md), [Sidebar](sidebar.md), and [Theme
 
 ### `[pane.alert]`
 
-Colors for pane alert borders and content tints. Each value is a theme role or `"off"`. Theme roles are
+Colors for pane alert borders, titlebars and content tints. Each value is a theme role or `"off"`. Theme roles are
 `accent`, `info`, `success`, `warning`, `error`, `neutral`, and `panel`.
 
 | Key | Type | Default |

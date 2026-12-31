@@ -33,10 +33,10 @@ pub(crate) struct PaneMerge {
     /// left cap paints its off (left) half in this color so the shared cell reads as a split
     /// junction between the two titlebars. `None` when the neighbor shows a border there (a
     /// taller pane above the seam) - the cap falls back to the backdrop and sits on the border.
-    pub seam_left_bg: Option<Paint>,
+    pub seam_left_bg: Option<Style>,
     /// Title background of the same-row neighbor sharing the right seam cell, if any. Mirrors
     /// `seam_left_bg` for the right cap so either side of a seam renders the same split.
-    pub seam_right_bg: Option<Paint>,
+    pub seam_right_bg: Option<Style>,
     /// Dividers mode is carrying this pane's border/integrated title on the horizontal divider
     /// above it, so the Frame must not also paint a header row below that divider.
     pub title_on_divider: bool,
@@ -686,28 +686,6 @@ pub(crate) fn pane_border_alert(
     pane_alert(pane, focused, config, attention)
 }
 
-/// Whether a visible pane shows an alert that can breathe: on a frame it draws, or as a tint over
-/// its content. Other workspaces are represented by tab markers, and divider-only/none modes have
-/// no per-pane frame to animate, though the content tint still has the terminal to cover.
-pub(crate) fn has_pane_alert(state: &crate::state::State) -> bool {
-    let config = &state.active_pane_config();
-    let frames = config.border_mode.draws_frames() && config.alert_paint.paints_border();
-    if !frames && !config.alert_paint.paints_content() {
-        return false;
-    }
-    let workspace = state.active_workspace_ref();
-    let focused = workspace.focused_pane.or(state.current().focused_pane);
-    workspace.panes.iter().any(|pane| {
-        pane_alert(
-            pane,
-            focused == Some(pane.id),
-            config,
-            &state.agent_attention,
-        )
-        .is_some()
-    })
-}
-
 /// Whether `color` can wash over pane content. Only truecolor can: a palette colour would have to
 /// be blended through a stand-in RGB value, repainting the pane in colours that are not the user's.
 pub(crate) fn pane_content_alert_can_tint(theme: &Theme, color: BadgeColor) -> bool {
@@ -826,18 +804,64 @@ fn pane_frame_foreground_target(
     }
 }
 
-fn pane_title_fill(theme: &Theme, focused: bool) -> Color {
-    if focused {
-        crate::ops::theme::pane_focus_color(theme)
+/// Shared by the pane, a title carried on a seam or divider, and the neighbour painting a
+/// split cap. Keep the label and recording marker stable while the strip breathes.
+pub(super) fn pane_title_styles(
+    ctx: &Context<AppRoot>,
+    pane: &Pane,
+    focused: bool,
+    config: &PaneConfig,
+) -> (Style, Style, Color) {
+    let theme = &ctx.state.theme;
+    let highlighted = focused && config.highlight_focused_titlebar;
+    let plain = Style::new().contrast_policy(ContrastPolicy::Off);
+    let (fg, background, fill) = if config.titlebar.fills_strip() {
+        let alert =
+            (!focused && config.show_titles && ctx.state.hovered_link_target() != Some(pane.id))
+                .then(|| pane_border_alert(pane, focused, config, &ctx.state.agent_attention))
+                .flatten();
+        let (fg, peak, trough) =
+            crate::ops::theme::pane_title_colors(theme, highlighted, alert.map(|(_, color)| color));
+        let breath = alert
+            .filter(|(state, color)| {
+                peak != trough
+                    && pane_alert_breathes(*state, pane, focused)
+                    && pane_alert_pulses(
+                        theme,
+                        *color,
+                        config,
+                        ctx.state.alert_pulse_armed,
+                        ctx.state.config.animations,
+                    )
+            })
+            .and_then(|(state, _)| animation::alert_chrome_pulse(ctx, state.is_calm()));
+        let fill = match breath {
+            Some(amount) => plain
+                .bg(peak)
+                .transform_bg(ColorTransform::tint(trough, amount)),
+            None => plain.bg(animation::chrome_color(
+                ctx,
+                pane,
+                ChromeSlot::TitleBg,
+                peak,
+            )),
+        };
+        (fg, peak, fill)
     } else {
-        theme.surface.element
-    }
-}
-
-/// Animate toward the same fill used to choose the label's contrast.
-pub(crate) fn pane_title_bg(ctx: &Context<AppRoot>, pane: &Pane, focused: bool) -> Paint {
-    let target = pane_title_fill(&ctx.state.theme, focused);
-    animation::chrome_color(ctx, pane, ChromeSlot::TitleBg, target)
+        let bg = crate::ops::theme::pane_frame_background(
+            theme,
+            focused,
+            config.highlight_focused_background,
+        );
+        (
+            crate::ops::theme::pane_border_title_foreground(theme, highlighted, bg),
+            bg,
+            plain,
+        )
+    };
+    let text = plain.fg(animation::chrome_color(ctx, pane, ChromeSlot::TitleFg, fg));
+    let marker = crate::ops::theme::recording_marker_color(theme, background, fg);
+    (fill, if highlighted { text.bold() } else { text }, marker)
 }
 
 /// Whether `pane` has another tile immediately above it across the vertical tile gap, so its
@@ -971,7 +995,6 @@ struct TitleParts {
     icon: &'static str,
     badge: Option<String>,
     title: String,
-    title_bg: Paint,
     frame_bg: Paint,
     fill_style: Style,
     text_style: Style,
@@ -982,68 +1005,33 @@ fn title_parts(ctx: &Context<AppRoot>, pane: &Pane, focused_pane: Option<PaneId>
     let pane_config = ctx.state.pane_config_for(pane.id);
     let theme = &ctx.state.theme;
     let id = pane.id;
-    let titlebar = pane_config.titlebar;
     let focused = focused_pane == Some(id);
-    let titlebar_focused = focused && ctx.state.config.pane.highlight_focused_titlebar;
-    let icon = pane_icon(ctx, pane);
     let content = PaneContent::resolve(&ctx.state, pane);
-    let badge = pane_badge(ctx, content);
-    let title = content.status_title();
-
-    let title_bar_bg_target = pane_title_fill(theme, titlebar_focused);
+    let (fill_style, text_style, marker) = pane_title_styles(ctx, pane, focused, &pane_config);
     let frame_bg_target = crate::ops::theme::pane_frame_background(
         theme,
         focused,
-        ctx.state.config.pane.highlight_focused_background,
+        pane_config.highlight_focused_background,
     );
-    let title_fg_background = if titlebar.fills_strip() {
-        title_bar_bg_target
-    } else {
-        frame_bg_target
-    };
-    let title_fg_default = if titlebar.fills_strip() {
-        crate::ops::theme::pane_title_foreground(theme, titlebar_focused, title_fg_background)
-    } else {
-        crate::ops::theme::pane_border_title_foreground(
-            theme,
-            titlebar_focused,
-            title_fg_background,
-        )
-    };
-    let title_bar_fg = animation::chrome_color(ctx, pane, ChromeSlot::TitleFg, title_fg_default);
-    let title_bg = pane_title_bg(ctx, pane, titlebar_focused);
-    let text_style = if titlebar_focused {
-        Style::new()
-            .fg(title_bar_fg)
-            .bold()
-            .contrast_policy(ContrastPolicy::Off)
-    } else {
-        Style::new()
-            .fg(title_bar_fg)
-            .contrast_policy(ContrastPolicy::Off)
-    };
     TitleParts {
-        icon,
-        badge,
-        title,
-        title_bg,
+        icon: pane_icon(ctx, pane),
+        badge: pane_badge(ctx, content),
+        title: content.status_title(),
         frame_bg: animation::chrome_color(ctx, pane, ChromeSlot::FrameBg, frame_bg_target),
-        fill_style: Style::new()
-            .bg(title_bg)
-            .contrast_policy(ContrastPolicy::Off),
+        fill_style,
         text_style,
-        marker: crate::ops::theme::recording_marker_color(
-            theme,
-            title_fg_background,
-            title_fg_default,
-        ),
+        marker,
     }
 }
 
 /// Cap glyphs paint the titlebar surface, so terminal text attributes beneath a floating pane
 /// must not change their color or shape.
-fn title_cap_glyph_style(title_bg: Paint, cap_bg: Paint) -> Style {
+fn title_cap_glyph_style(fill: Style, cap_bg: Style) -> Style {
     Style {
+        fg: fill.bg,
+        fg_transform: fill.bg_transform,
+        bg: cap_bg.bg,
+        bg_transform: cap_bg.bg_transform,
         bold: Some(false),
         dim: Some(false),
         italic: Some(false),
@@ -1052,8 +1040,6 @@ fn title_cap_glyph_style(title_bg: Paint, cap_bg: Paint) -> Style {
         strikethrough: Some(false),
         ..Style::new()
     }
-    .fg(title_bg)
-    .bg(cap_bg)
     .contrast_policy(ContrastPolicy::Off)
 }
 
@@ -1063,7 +1049,6 @@ fn filled_title_row(
     fill_style: Style,
     caps: Option<(char, char)>,
     padded_inset: u16,
-    title_bg: Paint,
     cap_bg: Paint,
     title_text: Element,
     badge_text: Option<Element>,
@@ -1082,7 +1067,7 @@ fn filled_title_row(
             row.into()
         }
         Some((left, right)) => {
-            let cap_style = title_cap_glyph_style(title_bg, cap_bg);
+            let cap_style = title_cap_glyph_style(fill_style, Style::new().bg(cap_bg));
             let cap = |glyph: char| {
                 Text::new(String::from(glyph))
                     .style(cap_style)
@@ -1134,7 +1119,6 @@ pub(crate) fn divider_title_element(
         icon,
         badge,
         title,
-        title_bg: title_bar_bg,
         frame_bg,
         fill_style: title_bar_fill_style,
         text_style,
@@ -1172,7 +1156,6 @@ pub(crate) fn divider_title_element(
                 title_bar_fill_style,
                 title_cap_style(ctx).chars(),
                 1,
-                title_bar_bg,
                 frame_bg,
                 title_text,
                 badge_text,
@@ -1243,7 +1226,6 @@ pub(crate) fn seam_title_element(
                 parts.fill_style,
                 caps,
                 2,
-                parts.title_bg,
                 parts.frame_bg,
                 title_text,
                 title_trailer(ctx, pane, badge, parts.text_style, parts.marker),
@@ -1260,17 +1242,16 @@ pub(crate) fn seam_title_element(
 
 /// A padded integrated titlebar owns the frame's top border row: the decoration paints the
 /// corners and slack cells, while the header paints the title text across the inner span.
-fn integrated_titlebar_top_edge(bg: Paint) -> EdgeDecoration {
+fn integrated_titlebar_top_edge(fill: Style) -> EdgeDecoration {
     EdgeDecoration::new(Edge::Top)
         .glyph(DecorationGlyph::Custom(' '))
         .cap_start(DecorationGlyph::Custom(' '))
         .cap_end(DecorationGlyph::Custom(' '))
-        .style(
-            Style::new()
-                .fg(bg)
-                .bg(bg)
-                .contrast_policy(ContrastPolicy::Off),
-        )
+        .style(Style {
+            fg: fill.bg,
+            fg_transform: fill.bg_transform,
+            ..fill
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1327,51 +1308,8 @@ pub(crate) fn pane_element(
     // it and the configured padding is re-applied to the terminal below. That keeps the title
     // locked under the top border, at the column `border` would have put it in.
     let inset_title = show_titles && titlebar == PaneTitlebarMode::Inset;
-    let titlebar_focused = focused && ctx.state.config.pane.highlight_focused_titlebar;
-    let title_bar_bg_target = pane_title_fill(theme, titlebar_focused);
-    let title_bar_bg = pane_title_bg(ctx, pane, titlebar_focused);
-    // The *target* background, not the one mid-fade: this picks a contrasting foreground, and
-    // deriving it from a moving colour would make the foreground wobble through the fade.
-    let title_fg_background = if titlebar.fills_strip() {
-        title_bar_bg_target
-    } else {
-        frame_bg_target
-    };
-    let title_fg_default = if titlebar.fills_strip() {
-        crate::ops::theme::pane_title_foreground(theme, titlebar_focused, title_fg_background)
-    } else {
-        crate::ops::theme::pane_border_title_foreground(
-            theme,
-            titlebar_focused,
-            title_fg_background,
-        )
-    };
-    let title_bar_fg = animation::chrome_color(ctx, pane, ChromeSlot::TitleFg, title_fg_default);
-    let marker =
-        crate::ops::theme::recording_marker_color(theme, title_fg_background, title_fg_default);
-    let title_bar_fill_style = Style::new()
-        .bg(title_bar_bg)
-        .contrast_policy(ContrastPolicy::Off);
-    let title_bar_text_style = if titlebar_focused {
-        Style::new()
-            .fg(title_bar_fg)
-            .bold()
-            .contrast_policy(ContrastPolicy::Off)
-    } else {
-        Style::new()
-            .fg(title_bar_fg)
-            .contrast_policy(ContrastPolicy::Off)
-    };
-    let border_title_text_style = if titlebar_focused {
-        Style::new()
-            .fg(title_bar_fg)
-            .bold()
-            .contrast_policy(ContrastPolicy::Off)
-    } else {
-        Style::new()
-            .fg(title_bar_fg)
-            .contrast_policy(ContrastPolicy::Off)
-    };
+    let (title_bar_fill_style, title_bar_text_style, marker) =
+        pane_title_styles(ctx, pane, focused, &pane_config);
     let title = show_titles.then(|| {
         let title = content.status_title();
         match title_marker {
@@ -1429,7 +1367,7 @@ pub(crate) fn pane_element(
                 // reads as a split junction (the caller hands whichever pane draws last the same
                 // left/right colors, so the seam looks the same regardless of draw order). Off a
                 // seam the off half is the backdrop, giving the usual pill edge.
-                let backdrop = Paint::Solid(theme.surface.backdrop);
+                let backdrop = Style::new().bg(theme.surface.backdrop);
                 let left_cap_bg = if merge.left_seam {
                     merge.seam_left_bg.unwrap_or(backdrop)
                 } else {
@@ -1450,14 +1388,14 @@ pub(crate) fn pane_element(
                     .height(Length::Px(1))
                     .child(
                         Text::new(String::from(left))
-                            .style(title_cap_glyph_style(title_bar_bg, left_cap_bg))
+                            .style(title_cap_glyph_style(title_bar_fill_style, left_cap_bg))
                             .width(Length::Px(1))
                             .height(Length::Px(1)),
                     )
                     .child(middle)
                     .child(
                         Text::new(String::from(right))
-                            .style(title_cap_glyph_style(title_bar_bg, right_cap_bg))
+                            .style(title_cap_glyph_style(title_bar_fill_style, right_cap_bg))
                             .width(Length::Px(1))
                             .height(Length::Px(1)),
                     )
@@ -1800,7 +1738,7 @@ pub(crate) fn pane_element(
                 let border_title = rich_title(title_spans(&icon_lead(icon), title));
                 let mut labels = BorderLabels::new()
                     .left(border_title)
-                    .style(border_title_text_style)
+                    .style(title_bar_text_style)
                     .padding(1);
                 // The badge, agent marks, and recording marker share the right label, which keeps
                 // its width while the title truncates.
@@ -1834,7 +1772,6 @@ pub(crate) fn pane_element(
                     title_bar_fill_style,
                     caps,
                     1,
-                    title_bar_bg,
                     frame_bg,
                     title_text,
                     badge_text,
@@ -1842,7 +1779,7 @@ pub(crate) fn pane_element(
                 let header: Element = title_region(ctx, pane).child(title_row).into();
                 body = body.title_content(header);
                 if show_border && caps.is_none() {
-                    body = body.decoration(integrated_titlebar_top_edge(title_bar_bg));
+                    body = body.decoration(integrated_titlebar_top_edge(title_bar_fill_style));
                 }
             }
             // A row of the frame's interior rather than a header, so the title is never on the
@@ -1858,7 +1795,7 @@ pub(crate) fn pane_element(
                         title.as_ref().expect("visible titlebar has a title"),
                         title_marker,
                     )
-                    .style(border_title_text_style)
+                    .style(title_bar_text_style)
                     .overflow(Overflow::Ellipsis)
                     .width(Length::Flex(1))
                     .height(Length::Px(1))
@@ -1868,8 +1805,7 @@ pub(crate) fn pane_element(
                     .width(Length::Flex(1))
                     .height(Length::Px(1))
                     .child(title_text);
-                if let Some(trailer) =
-                    title_trailer(ctx, pane, badge, border_title_text_style, marker)
+                if let Some(trailer) = title_trailer(ctx, pane, badge, title_bar_text_style, marker)
                 {
                     title_row = title_row.child(trailer);
                 }

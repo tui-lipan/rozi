@@ -175,6 +175,10 @@ the frame. For `title_style`, choose `padded`, `half`, `slant`, `trapezoid`, `ro
 the title's ends. `round` and `arrow` use [Nerd Font](https://www.nerdfonts.com/) glyphs. Set
 `show_titles = false` to hide titles and keep your chosen layout for later.
 
+On truecolor themes, **Bar** and **Integrated** use the frame color for unfocused titles.
+A [pane alert](configuration.md#pane-alert) on the border also tints those titles. **Border**
+and **Inset** leave the title background unfilled.
+
 With desktop pane effects and **Separate** borders, **Bar** leaves a small gap above the frame
 by default. Turn off **Detached bar** in **Settings → Desktop → Window** to join the bar to the
 frame. Either way, **Bar** uses one extra row. Choose **Integrated** for a joined title that

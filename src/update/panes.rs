@@ -519,21 +519,34 @@ fn visible_link_hover_can_pulse(state: &State) -> bool {
 }
 
 fn visible_pane_alert_can_pulse(state: &State) -> bool {
-    if !crate::view::has_pane_alert(state) {
-        return false;
-    }
     let workspace = state.active_workspace_ref();
     let focused = workspace.focused_pane.or(state.current().focused_pane);
     let config = &state.active_pane_config();
     let frames = config.border_mode.draws_frames() && config.alert_paint.paints_border();
+    let titles =
+        config.show_titles && config.titlebar.fills_strip() && config.alert_paint.paints_border();
+    if !frames && !titles && !config.alert_paint.paints_content() {
+        return false;
+    }
     workspace.panes.iter().any(|pane| {
         let focused = focused == Some(pane.id);
         crate::view::pane_alert(pane, focused, config, &state.agent_attention)
             .filter(|(alert, _)| crate::view::pane_alert_breathes(*alert, pane, focused))
             .is_some_and(|(_, color)| {
-                (frames && crate::ops::theme::pane_frame_alert_can_pulse(&state.theme, color))
-                    || (config.alert_paint.paints_content()
-                        && crate::view::pane_content_alert_can_tint(&state.theme, color))
+                if config.alert_paint.paints_content()
+                    && crate::view::pane_content_alert_can_tint(&state.theme, color)
+                {
+                    return true;
+                }
+                if !crate::ops::theme::pane_frame_alert_can_pulse(&state.theme, color) {
+                    return false;
+                }
+                frames
+                    || (titles && !focused && {
+                        let (_, peak, trough) =
+                            crate::ops::theme::pane_title_colors(&state.theme, false, Some(color));
+                        peak != trough
+                    })
             })
     })
 }
@@ -616,6 +629,7 @@ mod tests {
     fn follower_border_pulse_uses_controller_frames_and_local_alert_preferences() {
         let mut state = State::new(Config::default(), Theme::default());
         state.config.pane.border_mode = PaneBorderMode::None;
+        state.config.pane.show_titles = false;
         state.config.pane.alert_paint = PaneAlertPaint::Border;
         state.config.pane.alert_border = AlertMode::Pulse;
         state.current_mut().workspaces[0]
@@ -633,6 +647,12 @@ mod tests {
         state.config.pane.alert_border = AlertMode::Pulse;
         controller.border_mode = PaneBorderMode::None;
         follow_pane_geometry(&mut state, controller);
+        assert!(
+            alert_pulse_should_run(&state),
+            "a borderless Bar still breathes"
+        );
+        controller.show_titles = false;
+        follow_pane_geometry(&mut state, controller);
         assert!(!alert_pulse_should_run(&state));
     }
 
@@ -645,6 +665,7 @@ mod tests {
         ] {
             let mut state = State::new(Config::default(), Theme::default());
             state.config.pane.border_mode = local_border;
+            state.config.pane.show_titles = false;
             state.config.pane.alert_paint = PaneAlertPaint::Border;
             state.config.pane.alert_border = AlertMode::Pulse;
             state.config.workbar.alert.mode = AlertMode::Off;
@@ -652,11 +673,11 @@ mod tests {
             controller.border_mode = controller_border;
             follow_pane_geometry(&mut state, controller);
             state.scratch.panes.push(blocked_pane(99));
-            assert!(!crate::view::has_pane_alert(&state));
+            assert!(!visible_pane_alert_can_pulse(&state));
             assert!(!alert_pulse_should_run(&state));
 
             state.scratch_visible = true;
-            assert_eq!(crate::view::has_pane_alert(&state), should_pulse);
+            assert_eq!(visible_pane_alert_can_pulse(&state), should_pulse);
             assert_eq!(alert_pulse_should_run(&state), should_pulse);
 
             state.scratch.panes.clear();
@@ -664,7 +685,7 @@ mod tests {
                 .panes
                 .push(blocked_pane(2));
             assert!(
-                !crate::view::has_pane_alert(&state),
+                !visible_pane_alert_can_pulse(&state),
                 "the shared alert is behind scratch"
             );
             assert!(!alert_pulse_should_run(&state));
@@ -714,11 +735,12 @@ mod tests {
             .push(blocked_pane(2));
         assert!(alert_pulse_should_run(&state));
 
-        // Dividers draw no per-pane frame, so a border-only paint has nothing to breathe; the
-        // content tint still does.
+        // Dividers stay static, but a filled title can still breathe without a frame.
         state.config.pane.border_mode = PaneBorderMode::Dividers;
         assert!(alert_pulse_should_run(&state));
         state.config.pane.alert_paint = PaneAlertPaint::Border;
+        assert!(alert_pulse_should_run(&state));
+        state.config.pane.titlebar = crate::pane::chrome::PaneTitlebarMode::Inset;
         assert!(!alert_pulse_should_run(&state));
         state.config.pane.border_mode = PaneBorderMode::Separate;
         state.config.animations.focus_chrome = false;
@@ -1070,7 +1092,9 @@ mod tests {
         state.current_mut().workspaces[0]
             .panes
             .push(blocked_pane(2));
-        state.theme.status.warning = Color::rgb(255, 0, 1);
+        state.theme.surface.backdrop = Color::rgb(0, 0, 0);
+        state.theme.border_active = Color::rgb(255, 255, 255);
+        state.theme.status.warning = Color::rgb(50, 50, 50);
         state.theme.border = Style::new().fg(state.theme.status.warning);
         assert!(!alert_pulse_should_run(&state));
         // A border with nowhere to fade still leaves a truecolor tint to breathe over the content.

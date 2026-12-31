@@ -15,7 +15,7 @@ use crate::state::{ChromeSlot, PaneBorderStyle};
 
 use super::animation;
 use super::canvas_rect_to_root;
-use super::pane::pane_title_bg;
+use super::pane::pane_title_styles;
 use super::pane::{
     PaneContent, PaneFrameChrome, PaneKind, PaneMerge, divider_title_element, pane_border_alert,
     pane_element, pane_frame_chrome, pane_has_tile_above, seam_title_element, tiled_resize_strips,
@@ -1557,11 +1557,18 @@ fn seam_neighbor_title_bgs(
     pane_id: PaneId,
     base_rect: FloatRect,
     focused_pane: Option<PaneId>,
-) -> (Option<Paint>, Option<Paint>) {
+) -> (Option<Style>, Option<Style>) {
     let same_top_row = |other: &PanePlacement| (other.rect.y - base_rect.y).abs() < 0.5;
     let color_of = |id: PaneId| {
-        crate::pane::lifecycle::find_pane(&ctx.state, id)
-            .map(|pane| pane_title_bg(ctx, pane, focused_pane == Some(id)))
+        crate::pane::lifecycle::find_pane(&ctx.state, id).map(|pane| {
+            pane_title_styles(
+                ctx,
+                pane,
+                focused_pane == Some(id),
+                &ctx.state.pane_config_for(id),
+            )
+            .0
+        })
     };
 
     // A neighbor across the left seam has its right border column on our left column; across the

@@ -23,9 +23,9 @@ pub(crate) mod workbar;
 mod workspace;
 
 pub(crate) use pane::{
-    LINK_HOVER_COLOR, PaneKind, PaneMerge, covers_a_recording, fullscreen_pane, has_pane_alert,
-    pane_alert, pane_alert_breathes, pane_chrome_shows_recording, pane_content_alert_can_tint,
-    pane_element, recording_dot_off_phase, selection_for_render,
+    LINK_HOVER_COLOR, PaneKind, PaneMerge, covers_a_recording, fullscreen_pane, pane_alert,
+    pane_alert_breathes, pane_chrome_shows_recording, pane_content_alert_can_tint, pane_element,
+    recording_dot_off_phase, selection_for_render,
 };
 pub(crate) use sidebar::body_focus_key as sidebar_focus_key;
 #[cfg(test)]

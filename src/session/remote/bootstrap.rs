@@ -111,6 +111,16 @@ pub(crate) fn run_ssh_command_capturing(
     let asks_on_terminal = super::askpass::SshPrompts::interactive()
         == super::askpass::SshPrompts::Terminal
         && command.get_args().any(|arg| arg == "BatchMode=no");
+    // The isolated hung-ssh tests check the actual budget passed by each caller, then
+    // exercise the same kill and reap path without waiting out the execution allowance.
+    #[cfg(all(test, unix))]
+    let timeout = match std::env::var("ROZI_SSH_CASE").as_deref() {
+        Ok("hang" | "list_hang") => {
+            assert_eq!(timeout, std::time::Duration::from_secs(31));
+            std::time::Duration::from_secs(1)
+        }
+        _ => timeout,
+    };
     let output = crate::platform::command::run_bounded_ssh_command(
         command,
         input,

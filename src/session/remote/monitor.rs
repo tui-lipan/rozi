@@ -602,7 +602,10 @@ pub(crate) fn start(
             if unsupported {
                 break;
             }
-            if stopped.recv_timeout(retry_delay(attempt)) != Err(mpsc::RecvTimeoutError::Timeout) {
+            let delay = retry_delay(attempt);
+            #[cfg(test)]
+            let delay = delay.min(Duration::from_millis(10));
+            if stopped.recv_timeout(delay) != Err(mpsc::RecvTimeoutError::Timeout) {
                 break;
             }
             attempt = attempt.saturating_add(1);
@@ -651,6 +654,8 @@ fn watch(
             report(Ok(rows.clone()));
             previous = Some(rows);
         }
+        #[cfg(test)]
+        const INTERVAL: Duration = Duration::from_millis(10);
         if stopped.recv_timeout(INTERVAL) != Err(mpsc::RecvTimeoutError::Timeout) {
             return Ok(());
         }
@@ -765,13 +770,24 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn reconnect_process_case() {
-        let Ok(reply) = std::env::var("ROZI_MONITOR_RECONNECT_REPLY") else {
+        let Ok(role) = std::env::var("ROZI_MONITOR_RECONNECT_ROLE") else {
             return;
         };
-        let mut bytes = Vec::new();
-        write_message(&mut bytes, &Hello::current()).unwrap();
-        write_message(&mut bytes, &serde_json::json!({ "sessions": [] })).unwrap();
-        std::fs::write(reply, bytes).unwrap();
+        if role == "host" {
+            // The script routes stderr to the client so libtest's stdout stays off the wire.
+            let (mut input, mut output) = (io::stdin().lock(), io::stderr().lock());
+            read_message::<Hello>(&mut input)
+                .unwrap()
+                .validate()
+                .unwrap();
+            write_message(&mut output, &Hello::current()).unwrap();
+            assert!(matches!(
+                read_request(&mut input, IDLE_LIMIT, |_| {}).unwrap(),
+                Some(Request::Snapshot)
+            ));
+            write_message(&mut output, &serde_json::json!({ "sessions": [] })).unwrap();
+            return;
+        }
         let target = RemoteTarget::Alias("monitor-reconnect-fixture".into());
         let config = crate::config::RemoteConfig::default();
         super::super::binary::remember(
@@ -803,7 +819,8 @@ mod tests {
     fn a_dropped_channel_reconnects_once_before_reporting_the_host_offline() {
         use std::os::unix::fs::PermissionsExt;
         let root = tempfile::tempdir().unwrap();
-        let reply = root.path().join("reply");
+        let exe = std::env::current_exe().unwrap();
+        let case = "session::remote::monitor::tests::reconnect_process_case";
         let ssh = root.path().join("ssh");
         // The first two channels answer the handshake and one poll, then close; the host is
         // unreachable after that.
@@ -812,19 +829,16 @@ mod tests {
              count=$(cat '{dir}/count' 2>/dev/null || echo 0)\n\
              echo $((count + 1)) > '{dir}/count'\n\
              if [ \"$count\" -ge 2 ]; then echo 'ssh: connect to host fixture port 22: Connection timed out' >&2; exit 255; fi\n\
-             cat '{reply}'\nsleep 1\n",
+             export ROZI_MONITOR_RECONNECT_ROLE=host\n\
+             exec \"$ROZI_MONITOR_EXE\" --exact {case} --nocapture 2>&1 >/dev/null\n",
             dir = root.path().display(),
-            reply = reply.display(),
         );
         std::fs::write(&ssh, script).unwrap();
         std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "session::remote::monitor::tests::reconnect_process_case",
-                "--nocapture",
-            ])
-            .env("ROZI_MONITOR_RECONNECT_REPLY", &reply)
+        let output = std::process::Command::new(&exe)
+            .args(["--exact", case, "--nocapture"])
+            .env("ROZI_MONITOR_RECONNECT_ROLE", "client")
+            .env("ROZI_MONITOR_EXE", &exe)
             .env("PATH", format!("{}:/usr/bin:/bin", root.path().display()))
             .output()
             .unwrap();

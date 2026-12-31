@@ -886,24 +886,26 @@ mod tests {
 
     #[test]
     fn terminate_server_escalates_to_sigkill_when_sigterm_is_ignored() {
-        // `sh -c 'trap "" TERM; sleep 30'` ignores SIGTERM outright, so only the SIGKILL escalation
-        // can reap it. Without the escalation this test hangs on `wait` until the 30s sleep ends.
+        use std::io::Read;
+        use std::os::unix::process::ExitStatusExt;
+
+        // Wait for the trap before sending SIGTERM. exec keeps the same PID and ignored signal.
         let mut child = std::process::Command::new("/bin/sh")
             .arg("-c")
-            .arg("trap '' TERM; sleep 30")
+            .arg("trap '' TERM && printf R && exec /bin/sleep 5")
             .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
             .spawn()
             .expect("spawn SIGTERM-ignoring child");
+        let mut ready = [0];
+        child.stdout.take().unwrap().read_exact(&mut ready).unwrap();
+        assert_eq!(ready, *b"R");
 
-        terminate_server(child.id());
+        terminate_server_after(child.id(), Duration::from_millis(50));
 
         let status = child.wait().expect("child reaped");
-        assert!(
-            !status.success(),
-            "expected a signalled exit, got {status:?}"
-        );
+        assert_eq!(status.signal(), Some(libc::SIGKILL));
     }
 
     fn sleeping_server(seconds: &str) -> DetachedServer {

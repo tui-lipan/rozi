@@ -27,7 +27,7 @@ fn tui_process() {
             .collect::<Vec<_>>()
             .join("\r\n");
         print!(
-            "\x1b[?2026h\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[Hheader\x1b[K\r\n{body}\r\nfooter\x1b[K\x1b[?2026l"
+            "\x1b[?2026h\x1b[?1049h\x1b[?1000h\x1b[?1006h\x1b[Hheader\x1b[K\r\n{body}\r\nfooter\x1b[K\x1b[?2026l\0"
         );
         std::io::stdout().flush().unwrap();
     };
@@ -35,7 +35,6 @@ fn tui_process() {
     let mut sequence = Vec::new();
     let mut input = std::io::stdin();
     let mut byte = [0];
-    let mut answered = Instant::now();
     while input.read_exact(&mut byte).is_ok() {
         if byte[0] == 0x1b || !sequence.is_empty() {
             sequence.push(byte[0]);
@@ -44,13 +43,6 @@ fn tui_process() {
             }
             let up = sequence.starts_with(b"\x1b[<64;");
             sequence.clear();
-            // Each burst of ticks is answered late, as by a busy agent or a loaded machine. The
-            // bound stays well under the 60 ms the reader waits between bursts, so that machine
-            // speed does not decide which bursts are late.
-            if mode == "slow" && answered.elapsed() > Duration::from_millis(20) {
-                std::thread::sleep(Duration::from_millis(800));
-            }
-            answered = Instant::now();
             if up {
                 top = top.saturating_sub(1);
             } else if mode != "restore-failure" {
@@ -69,7 +61,26 @@ fn tui_process() {
     }
 }
 
+// Advance only the history reader's clock. A busy TUI answers every tick queued during
+// its delay together, including the reader's follow-up after 600 ms of silence.
+pub(super) struct Clock {
+    pub(super) now: Instant,
+    delay: Duration,
+    due: Instant,
+    redraws: usize,
+}
+
+impl Clock {
+    pub(super) fn sent(&mut self, ticks: u16) {
+        if self.redraws == 0 {
+            self.due = self.now + self.delay;
+        }
+        self.redraws += usize::from(ticks);
+    }
+}
+
 struct Rig {
+    delay: Duration,
     server: SessionServer,
     events: mpsc::Receiver<TerminalPtyEvent>,
     client: ClientId,
@@ -137,6 +148,11 @@ impl Rig {
             .unwrap();
         let (client, stream) = attach_client(&mut server);
         let mut rig = Self {
+            delay: if mode == "slow" {
+                Duration::from_millis(800)
+            } else {
+                Duration::ZERO
+            },
             server,
             events,
             client,
@@ -145,7 +161,8 @@ impl Rig {
             scratch,
             poll_runtime: false,
         };
-        rig.until(|rig| rig.screen().contains("footer"));
+        rig.receive(1);
+        assert!(rig.screen().contains("footer"));
         rig
     }
 
@@ -159,14 +176,40 @@ impl Rig {
         screen.export_text(0, screen.total_text_lines())
     }
 
-    /// One production loop turn: drain output, poll runtime detection, then pump the reader.
-    fn tick(&mut self) {
-        while let Ok(event) = self.events.try_recv() {
+    // Each draw ends with a NUL so split and coalesced PTY reads count the same.
+    fn receive(&mut self, mut redraws: usize) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while redraws > 0 {
+            let event = self
+                .events
+                .recv_timeout(end.saturating_duration_since(Instant::now()))
+                .expect("TUI redraw");
+            if let TerminalPtyEvent::Output(bytes) = &event {
+                redraws -= bytes.iter().filter(|&&b| b == 0).count();
+            }
             if let Some(outbound) = self
                 .server
                 .handle_event(ServerEvent::Pty(None, 3, 7, event))
             {
                 self.server.send_outbound(None, &outbound);
+            }
+        }
+    }
+
+    /// One production loop turn: drain output, poll runtime detection, then pump the reader.
+    fn tick(&mut self) {
+        if let Some(read) = self.server.agent_history.get_mut(&3) {
+            let now = Instant::now();
+            let clock = read.clock.get_or_insert(Clock {
+                now,
+                delay: self.delay,
+                due: now,
+                redraws: 0,
+            });
+            clock.now += Duration::from_millis(100);
+            if clock.now >= clock.due {
+                let redraws = std::mem::take(&mut clock.redraws);
+                self.receive(redraws);
             }
         }
         if self.poll_runtime {
@@ -181,7 +224,9 @@ impl Rig {
         while !predicate(self) {
             assert!(Instant::now() < end, "timed out; screen: {}", self.screen());
             self.tick();
-            std::thread::sleep(Duration::from_millis(5));
+            if self.server.agent_history.is_empty() {
+                std::thread::sleep(Duration::from_millis(5));
+            }
         }
     }
 

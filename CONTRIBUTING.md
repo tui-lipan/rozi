@@ -73,9 +73,18 @@ cargo test --lib
 cargo test --test pane_suite pane_slide_smoke
 ```
 
-If you have [cargo-nextest](https://nexte.st) installed, `cargo nextest run` runs the full suite
-in about a third of the time `cargo test` takes. The repository's `.config/nextest.toml` configures
-it. It does not run doctests, so the baseline below still uses `cargo test`.
+Run the full suite with `python3 tools/test`. On Linux it runs independent test binaries and
+Cargo doctests in parallel. With eight or more available CPUs, it also splits the library
+tests into four non-overlapping groups. The output shows the command to rerun each group.
+
+Local runs outside Linux and runs with `RUST_TEST_THREADS` set use `cargo test --no-fail-fast`.
+Set `RUST_TEST_THREADS` if you rely on a custom runner defined in Cargo configuration.
+
+In CI, Windows overlaps the slow PowerShell startup probes with the library tests. On macOS,
+only Git unit tests and selected headless UI suites run alongside the serial PTY tests.
+
+For per-test process isolation, [cargo-nextest](https://nexte.st) users can run
+`cargo nextest run` separately. It skips doctests.
 
 Use `cargo check` for a quick compile check. Run `cargo build --release` when changing packaging,
 startup, platform integration, or other behavior that differs in a release build.

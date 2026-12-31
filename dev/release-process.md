@@ -186,8 +186,8 @@ stable release before the signing workflow completes.
    step prints as `left out` in its log. The accepted bytes, range metadata, and candidate list are
    uploaded once as the `release-notes` workflow artifact.
 4. **Tests.** None run on the tag. The source check already requires the master CI run for the exact
-   commit, which ran `cargo test --locked --no-fail-fast` and compiled every target on Linux, macOS,
-   and Windows.
+   commit. That run tests rozi with [the test runner](../tools/test) and `--locked` on Linux,
+   macOS and Windows. Clippy checks every target on all three platforms.
 5. **Packaging.** CLI and desktop builds start together. The Windows CLI build compiles both
    launchers in the same Cargo invocation. Installer jobs download the matching archives and
    binaries from this run only, check both versions, then package and test the installers.

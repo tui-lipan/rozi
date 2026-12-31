@@ -671,12 +671,15 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn kill_missing_session_process_case() {
-        let Ok(case) = std::env::var("ROZI_KILL_MISSING_CASE") else {
+    fn session_command_child() {
+        let Ok(case) = std::env::var("ROZI_SSH_CASE") else {
             return;
         };
-        let target = RemoteTarget::Alias("kill-missing-fixture".into());
-        let config = RemoteConfig::default();
+        let target = RemoteTarget::Alias("fixture".into());
+        let config = RemoteConfig {
+            connection_timeout_secs: 1,
+            ..RemoteConfig::default().unattended()
+        };
         super::super::binary::remember(
             &target,
             &config,
@@ -684,11 +687,44 @@ mod tests {
             super::super::bootstrap::RemoteFamily::Posix,
         )
         .unwrap();
+        if case == "hang" || case == "list_hang" {
+            let started = Instant::now();
+            let error = if case == "hang" {
+                kill_remote_session(&target, "gone", &config).unwrap_err()
+            } else {
+                let source = crate::session::discovery::SessionSource::Remote(target.clone());
+                crate::session::discovery::discover_sessions_from(&source, &config)
+                    .unwrap_err()
+                    .to_string()
+            };
+            assert!(error.contains("timed out"), "{error}");
+            assert!(started.elapsed() < Duration::from_secs(10));
+            let pid: i32 = std::fs::read_to_string(std::env::var_os("ROZI_SSH_PID").unwrap())
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            // This process spawned SSH: ECHILD proves it has already reaped it, ESRCH that it is gone.
+            assert_eq!(
+                unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) },
+                -1
+            );
+            assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::ECHILD)
+            );
+            assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+            assert_eq!(
+                std::io::Error::last_os_error().raw_os_error(),
+                Some(libc::ESRCH)
+            );
+            return;
+        }
         let entry = crate::session::discovery::DiscoveredSession {
             name: "gone".into(),
             origin: Default::default(),
             ephemeral: false,
-            host: Some("kill-missing-fixture".into()),
+            host: Some("fixture".into()),
             remote_target: Some(target.clone()),
             status: crate::session::discovery::DiscoveredSessionStatus::Busy,
         };
@@ -708,33 +744,59 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn killing_a_session_its_host_does_not_have_succeeds() {
+        run_session_command_case("missing");
+        run_session_command_case("unreached");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hung_ssh_is_killed_and_reaped() {
+        run_session_command_case("hang");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn hung_remote_session_list_is_killed_and_reaped() {
+        run_session_command_case("list_hang");
+    }
+
+    #[cfg(unix)]
+    fn run_session_command_case(case: &str) {
         use std::os::unix::fs::PermissionsExt;
-        for case in ["missing", "unreached"] {
-            let root = tempfile::tempdir().unwrap();
-            let ssh = root.path().join("ssh");
-            std::fs::write(
-                &ssh,
-                "#!/bin/sh\nif [ \"$ROZI_KILL_MISSING_CASE\" = missing ]; then\n  echo 'rozi: Session `gone` was not found.' >&2; exit 1\nfi\necho 'ssh: connect to host fixture port 22: Connection timed out' >&2\nexit 255\n",
-            )
+        let root = tempfile::tempdir().unwrap();
+        let ssh = root.path().join("ssh");
+        let pid = root.path().join("pid");
+        std::fs::write(
+            &ssh,
+            r#"#!/bin/sh
+echo $$ > "$ROZI_SSH_PID"
+case "$ROZI_SSH_CASE:$*" in
+  "missing:"*) echo 'rozi: Session `gone` was not found.' >&2; exit 1 ;;
+  "unreached:"*) echo 'ssh: connect to host fixture port 22: Connection timed out' >&2; exit 255 ;;
+  "hang:"*"'sessions' 'kill'"* | "list_hang:"*"'sessions' 'list'"*) exec sleep 120 ;;
+  *) exit 2 ;;
+esac
+"#,
+        )
+        .unwrap();
+        std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "session::remote::connect::tests::session_command_child",
+                "--nocapture",
+            ])
+            .env("ROZI_SSH_CASE", case)
+            .env("ROZI_SSH_PID", &pid)
+            .env("PATH", format!("{}:/usr/bin:/bin", root.path().display()))
+            .output()
             .unwrap();
-            std::fs::set_permissions(&ssh, std::fs::Permissions::from_mode(0o700)).unwrap();
-            let output = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "session::remote::connect::tests::kill_missing_session_process_case",
-                    "--nocapture",
-                ])
-                .env("ROZI_KILL_MISSING_CASE", case)
-                .env("PATH", format!("{}:/usr/bin:/bin", root.path().display()))
-                .output()
-                .unwrap();
-            assert!(
-                output.status.success(),
-                "{case}: {}{}",
-                String::from_utf8_lossy(&output.stdout),
-                String::from_utf8_lossy(&output.stderr)
-            );
-        }
+        assert!(
+            output.status.success() && pid.exists(),
+            "{case}: {}{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 
     #[test]

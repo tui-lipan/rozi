@@ -114,6 +114,28 @@ impl Drop for ServerGuard {
             let _ = child.kill();
             let _ = child.wait();
         }
+        // A killed server leaves sealed deployment directories that remove_dir_all cannot empty.
+        #[cfg(unix)]
+        {
+            let deployments = self.runtime_base.join("state/rozi/session-deployments");
+            if !deployments
+                .ancestors()
+                .take_while(|path| path.starts_with(&self.runtime_base))
+                .any(std::path::Path::is_symlink)
+                && let Ok(sessions) = fs::read_dir(&deployments)
+            {
+                for session in sessions.flatten() {
+                    let bundles = session.path().join("bundles");
+                    if session.file_type().is_ok_and(|kind| kind.is_dir())
+                        && bundles.symlink_metadata().is_ok_and(|meta| meta.is_dir())
+                        && let Ok(store) =
+                            rozi::extension_runtime::store::BundleStore::open(bundles)
+                    {
+                        store.remove_all();
+                    }
+                }
+            }
+        }
         let _ = fs::remove_dir_all(&self.runtime_base);
     }
 }

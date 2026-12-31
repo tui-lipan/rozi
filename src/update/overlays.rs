@@ -1709,7 +1709,6 @@ mod tests {
         backend
             .send_key(KeyEvent::new(code, KeyMods::NONE))
             .expect("send key");
-        backend.render();
     }
 
     #[test]
@@ -1718,18 +1717,11 @@ mod tests {
             let mut backend = TestBackend::new(AppRoot::default());
             backend.state_mut().config.animations.picker =
                 crate::layout::anim::PickerAnimationStyle::Off;
-            backend.set_viewport(Rect {
-                x: 0,
-                y: 0,
-                w: 96,
-                h: 40,
-            });
             backend
                 .dispatch(Msg::RunAction(Action::ToggleHelp))
                 .unwrap();
             for tab in crate::state::HelpTab::ORDER {
                 backend.dispatch(Msg::HelpTabSelected(tab.index())).unwrap();
-                backend.render();
                 press(&mut backend, KeyCode::End);
                 let last = help_state(&mut backend).selected.clone().unwrap();
                 press(&mut backend, KeyCode::Home);

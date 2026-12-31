@@ -561,23 +561,22 @@ pub(crate) fn pane_frame_foreground(
         })
         .unwrap_or(theme.surface.menu);
     let background = theme.surface.backdrop;
-    // A stroke or a filled strip needs less contrast than a label. Keep the authored border
-    // between a visible step off the canvas and roughly half the contrast of the focus accent.
+    // Soften inactive chrome toward the canvas and limit its contrast relative to focus.
+    // Thin strokes need a slightly larger minimum step on a light background.
     if chrome_color_animates(border) && chrome_color_animates(background) {
         let canvas = background.luminance();
         let delta = (border.luminance() - canvas).abs();
-        let limit = ((pane_focus_color(theme).luminance() - canvas).abs() * 0.45).clamp(0.12, 0.20);
-        return if delta > limit {
-            background.blend_toward(border, limit / delta)
-        } else if delta < 0.10 {
+        let floor = if background.is_dark() { 0.085 } else { 0.095 };
+        let limit = ((pane_focus_color(theme).luminance() - canvas).abs() * 0.38).clamp(0.10, 0.17);
+        return if delta < floor {
             let ink = fallback_text_color(background);
-            let target = canvas + if background.is_dark() { 0.10 } else { -0.10 };
+            let target = canvas + if background.is_dark() { floor } else { -floor };
             border.blend_toward(
                 ink,
                 (target - border.luminance()) / (ink.luminance() - border.luminance()),
             )
         } else {
-            border
+            background.blend_toward(border, (0.85 * delta).clamp(floor, limit) / delta)
         };
     }
 
@@ -802,8 +801,8 @@ pub(crate) fn pane_title_colors(
         && let Some(ink) = alert.map(|color| pane_frame_alert_foreground(theme, color))
         && chrome_color_animates(ink)
     {
-        let trough = base.blend_toward(ink, 0.10);
-        for amount in [0.25, 0.20, 0.15, 0.10] {
+        let trough = base.blend_toward(ink, 0.15);
+        for amount in [0.30, 0.25, 0.20, 0.15] {
             let peak = base.blend_toward(ink, amount);
             let fg = pane_title_foreground(theme, false, peak);
             if readable_text_color(Some(fg), trough) == fg {
@@ -1191,8 +1190,8 @@ mod tests {
         use tui_lipan::utils::color_contrast::{MIN_READABLE_CONTRAST, contrast_ratio};
 
         for (preset, expected) in [
-            (ThemePreset::ROZI, 0x343858),
-            (ThemePreset::ROZI_LIGHT, 0xd4d1e4),
+            (ThemePreset::ROZI, 0x2d314d),
+            (ThemePreset::ROZI_LIGHT, 0xd9d6e7),
         ] {
             assert_eq!(
                 pane_frame_foreground(&preset.theme(), false, true),
@@ -1209,7 +1208,12 @@ mod tests {
                 continue;
             }
             let delta = (theme.surface.backdrop.luminance() - base.luminance()).abs();
-            assert!((0.098..=0.202).contains(&delta), "{preset:?}: {delta}");
+            let minimum = if theme.surface.backdrop.is_dark() {
+                0.083
+            } else {
+                0.093
+            };
+            assert!((minimum..=0.172).contains(&delta), "{preset:?}: {delta}");
             assert_eq!(pane_title_colors(&theme, false, None).1, base);
             for alert in [
                 None,

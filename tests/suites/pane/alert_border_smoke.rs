@@ -280,20 +280,20 @@ fn filled_title_and_caps_breathe_with_the_alert_even_without_a_frame() {
         ] {
             let mut backend = backend(mode);
             let state = backend.state_mut();
-            state.theme = ThemePreset::ROZI.theme();
             state.config.pane.show_titles = true;
             state.config.pane.titlebar = titlebar;
             state.config.pane.title_style = tui_lipan::CapStyle::Half;
             state.config.pane.highlight_focused_titlebar = false;
             breathing_config(&mut backend, PaneAlertPaint::Border);
+            backend.state_mut().theme = ThemePreset::ROZI.theme();
             backend.render();
-            let base = Color::hex_u24(0x343858);
+            let base = Color::hex_u24(0x2d314d);
             let alert = backend.state().theme.status.warning;
             assert_eq!(backend.capture_frame().cells[22].bg, base);
             block_second(&mut backend);
             arm(&mut backend, std::time::Duration::ZERO);
-            for strength in [0.25, 0.10] {
-                if strength == 0.10 {
+            for strength in [0.30, 0.15] {
+                if strength == 0.15 {
                     first_turn(&mut backend);
                     backend.advance(half_period(&backend));
                     backend.pump().unwrap();

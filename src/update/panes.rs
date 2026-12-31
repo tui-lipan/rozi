@@ -1094,7 +1094,9 @@ mod tests {
             .push(blocked_pane(2));
         state.theme.surface.backdrop = Color::rgb(0, 0, 0);
         state.theme.border_active = Color::rgb(255, 255, 255);
-        state.theme.status.warning = Color::rgb(50, 50, 50);
+        // The alert is just readable at peak. Blending toward the inactive border would
+        // put the trough below the contrast threshold, so both endpoints stay at peak.
+        state.theme.status.warning = Color::rgb(46, 46, 46);
         state.theme.border = Style::new().fg(state.theme.status.warning);
         assert!(!alert_pulse_should_run(&state));
         // A border with nowhere to fade still leaves a truecolor tint to breathe over the content.

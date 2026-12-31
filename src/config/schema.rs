@@ -941,7 +941,7 @@ impl Default for PaneConfig {
             workbar_at_bottom: false,
             show_titles: true,
             titlebar: PaneTitlebarMode::Bar,
-            detached_titlebar: false,
+            detached_titlebar: true,
             border_mode: PaneBorderMode::Separate,
             alert_border: AlertMode::Pulse,
             alert_paint: PaneAlertPaint::Both,
@@ -3518,7 +3518,7 @@ mod tests {
         assert!(PaneConfig::default().workbar_powerline);
         assert_eq!(PaneConfig::default().resize_debounce_ms, 16);
         assert!(PaneConfig::default().show_titles);
-        assert!(!PaneConfig::default().detached_titlebar);
+        assert!(PaneConfig::default().detached_titlebar);
         assert_eq!(PaneConfig::default().border_mode, PaneBorderMode::Separate);
         assert_eq!(PaneConfig::default().border_style, PaneBorderStyle::Rounded);
         assert_eq!(

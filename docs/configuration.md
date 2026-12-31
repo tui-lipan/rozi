@@ -260,7 +260,7 @@ See [Layouts and panes](layouts-and-panes.md).
 | `workbar_at_bottom` | bool | `false` | Places the workbar below panes. |
 | `show_titles` | bool | `true` | Shows pane titles without changing `titlebar`. |
 | `titlebar` | string | `"bar"` | `"bar"`, `"border"`, `"integrated"`, or `"inset"`. |
-| `detached_titlebar` | bool | `false` | On panes with desktop effects, leaves a gap below the title without using another terminal row. Requires `titlebar = "bar"` and `border_mode = "separate"`. |
+| `detached_titlebar` | bool | `true` | Leaves a gap between the title and frame on panes with desktop effects. Set `false` to join them. Requires `titlebar = "bar"` and `border_mode = "separate"`. |
 | `border_mode` | string | `"separate"` | `"separate"`, `"merged"`, `"none"`, or `"dividers"`. |
 | `alert_border` | string | `"pulse"` | `"off"`, `"static"`, or `"pulse"`. Whether pane alerts show and whether they breathe. |
 | `alert_paint` | string | `"both"` | `"border"`, `"content"`, or `"both"`. `content` lays a faint wash of the alert color over the pane; it works in every `border_mode`. |
@@ -337,7 +337,7 @@ Relaunch for the other desktop settings.
 | --- | --- | --- | --- |
 | `second_instance` | `"focus"`, `"new-window"` | `"focus"` | What `rozi-desktop` does when launched without a session target while its primary window is open. |
 | `effects` | `"full"`, `"plain"` | `"full"` | Both modes keep rozi's text on the terminal grid. `"full"` adds desktop controls, shadows on dialogs and floating panes, fading on unfocused floats and smooth movement between cells. Square borders stay square while dragging. `"plain"` uses terminal rendering throughout, including dialogs and [native apps](layouts-and-panes.md#native-applications-in-rozi-desktop). |
-| `pane_effects` | `"off"`, `"floating"`, `"all"` | `"all"` | In **Settings → Desktop → Pane effects**, choose which panes use desktop borders and joined titlebars. **Floating only** includes popups and Spatial tiles. **Off** uses terminal borders and titlebars everywhere. Dialogs keep their effects. Requires `effects = "full"`. |
+| `pane_effects` | `"off"`, `"floating"`, `"all"` | `"all"` | In **Settings → Desktop → Pane effects**, choose which panes use desktop borders and titlebars. **Floating only** includes popups and Spatial tiles. **Off** uses terminal borders and titlebars everywhere. Dialogs keep their effects. Requires `effects = "full"`. |
 | `floating_active_opacity` | float (`0.0..=1.0`) | `1.0` | Opacity of the focused floating pane or Spatial tile with pane effects enabled. |
 | `floating_inactive_opacity` | float (`0.0..=1.0`) | `0.9` | Opacity of unfocused floating panes, unfocused Spatial tiles and dragged panes with pane effects enabled. `1.0` keeps them opaque. |
 | `macos_option_as_alt` | `"none"`, `"left"`, `"right"`, `"both"` | `"left"` | Which Option keys act as `Alt` in rozi's macOS windows. The others type the characters of your keyboard layout. Relaunch the desktop client to apply it. |

@@ -718,10 +718,10 @@ fn pane_titlebar_layouts_and_visibility_use_the_expected_frame_rows() {
         assert!(bar[1].starts_with('╭'), "bar frame: {}", bar[1]);
 
         // The desktop gap fits inside the top border. It must leave the entire PTY grid intact.
-        let mut detached = title_backend(PaneTitlebarMode::Bar, CapStyle::Padded);
-        detached.state_mut().config.pane.detached_titlebar = true;
-        detached.render();
-        assert_eq!(detached.capture_frame().to_fixed_grid_lines(), bar);
+        let mut joined = title_backend(PaneTitlebarMode::Bar, CapStyle::Padded);
+        joined.state_mut().config.pane.detached_titlebar = false;
+        joined.render();
+        assert_eq!(joined.capture_frame().to_fixed_grid_lines(), bar);
 
         assert!(border[0].contains(TITLE), "border title: {}", border[0]);
         assert!(

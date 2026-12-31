@@ -172,7 +172,7 @@
 # "border" and "integrated" give back the terminal row that "bar" and "inset" cost.
 #titlebar = "bar"
 # On panes with desktop effects, leave a small gap between a bar and its separate frame.
-#detached_titlebar = false
+#detached_titlebar = true
 # separate = one frame per pane, merged = shared junctions between neighbors,
 # none = no frames, dividers = lines along internal splits only.
 #border_mode = "separate"

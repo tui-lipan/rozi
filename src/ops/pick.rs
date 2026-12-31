@@ -163,6 +163,7 @@ pub(crate) fn open_prompt_stream(
             prompt: Some(crate::control::pick::PickPromptSpec::Fields(prompt)),
             close: true,
             confirm: false,
+            copy: false,
         }],
         tabs: Vec::new(),
         tab: None,
@@ -590,10 +591,37 @@ fn report_action(ctx: &mut Context<AppRoot>, index: usize, input: Option<String>
     };
     // The row under the cursor rides along, so an action can be about a row without the caller
     // tracking the highlight itself.
-    let mut payload = selection(pick, visible_selected_row(pick));
+    let selected = visible_selected_row(pick);
+    let mut payload = selection(pick, selected);
     payload["action"] = action.id.into();
     if let Some(text) = input {
         payload["input"] = text.into();
+    }
+
+    let mut copied = None;
+    if action.copy {
+        let marks = &pick.page().marked;
+        let single = selected.filter(|row| marks.is_empty() && row.disabled.is_none());
+        // IDs are producer data. Only the separators we add may start a new line.
+        let text = marks
+            .iter()
+            .map(String::as_str)
+            .chain(single.map(row_id))
+            .map(|id| {
+                id.chars()
+                    .filter(|c| !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
+                    .collect::<String>()
+            })
+            .filter(|id| !id.is_empty())
+            .collect::<Vec<_>>()
+            .join("\n");
+        if !text.is_empty() {
+            let result = ctx.clipboard().copy(&text);
+            if result.is_ok() {
+                payload["copied"] = true.into();
+            }
+            copied = Some(result);
+        }
     }
 
     if action.close {
@@ -601,6 +629,14 @@ fn report_action(ctx: &mut Context<AppRoot>, index: usize, input: Option<String>
     } else {
         pick.reply.event(&payload);
         request_pick_focus(ctx);
+    }
+    if let Some(result) = copied {
+        match result {
+            Ok(()) => crate::pane::pty_events::notify_info(ctx, "Copied to clipboard"),
+            Err(error) => {
+                crate::pane::pty_events::notify_error(ctx, "Copy failed", error.to_string())
+            }
+        };
     }
     Update::full()
 }
@@ -922,6 +958,7 @@ mod tests {
                 .map(|title| crate::control::pick::PickPromptSpec::Title(title.to_string())),
             close,
             confirm: false,
+            copy: false,
         }
     }
 
@@ -1278,6 +1315,7 @@ mod tests {
             )),
             close: false,
             confirm: false,
+            copy: false,
         }
     }
 
@@ -1976,6 +2014,53 @@ mod tests {
                 rx.try_recv().unwrap().trim(),
                 r#"{"marked":["b"],"selected":"b"}"#
             );
+        });
+    }
+
+    #[test]
+    fn copying_uses_the_client_clipboard_and_only_inserts_its_own_newlines() {
+        use std::{cell::RefCell, rc::Rc};
+        use tui_lipan::{ClipboardError, ClipboardProvider};
+        struct Clipboard(Rc<RefCell<String>>);
+        impl ClipboardProvider for Clipboard {
+            fn read_clipboard_text(&mut self) -> Result<String, ClipboardError> {
+                Ok(self.0.borrow().clone())
+            }
+            fn write_clipboard_text(&mut self, text: &str) -> Result<(), ClipboardError> {
+                self.0.replace(text.to_owned());
+                Ok(())
+            }
+        }
+        crate::test_support::on_large_stack(|| {
+            crate::test_support::isolate_user_dirs();
+            let text = Rc::new(RefCell::new(String::new()));
+            let app = tui_lipan::App::new()
+                .clipboard_config(tui_lipan::ClipboardConfig {
+                    enable_osc52: false,
+                    ..Default::default()
+                })
+                .clipboard_provider(Clipboard(text.clone()));
+            let mut ui = TestBackend::new_with_app(app, crate::AppRoot::default(), ());
+            let mut copy = action("copy", "ctrl-y", None, false);
+            copy.copy = true;
+            let rx = open_tabbed(&mut ui, vec![], None, vec![copy]);
+            report(&mut ui, None, &["é\n\r\t\u{1b}a", "b", "c"]);
+            ui.dispatch(crate::Msg::PickActionKey(0)).unwrap();
+            assert!(rx.try_recv().unwrap().contains(r#""copied":true"#));
+            assert_eq!(&*text.borrow(), "éa");
+            let pick = ui.state_mut().pick.as_mut().unwrap();
+            pick.multi = true;
+            pick.page_mut().marked = vec!["b".into(), "é\n\r\t\u{1b}a".into()];
+            pick.page_mut().selected = 2;
+            ui.dispatch(crate::Msg::PickActionKey(0)).unwrap();
+            assert!(rx.try_recv().unwrap().contains(r#""copied":true"#));
+            assert_eq!(&*text.borrow(), "b\néa");
+            let page = ui.state_mut().pick.as_mut().unwrap().page_mut();
+            page.marked.clear();
+            page.rows[2].disabled = Some("locked".into());
+            ui.dispatch(crate::Msg::PickActionKey(0)).unwrap();
+            assert!(!rx.try_recv().unwrap().contains("copied"));
+            assert_eq!(&*text.borrow(), "b\néa");
         });
     }
 

@@ -983,7 +983,13 @@ when nothing matches. In that case `selected` is null.
 | `label` | string | required | Footer label. |
 | `prompt` | string or object | none | Opens a text prompt over the picker and returns `input`. A string is the title. |
 | `close` | bool | `false` | Closes the picker after the action. |
+| `copy` | bool | `false` | Copy IDs on the machine showing the picker when the action fires. |
 | `confirm` | bool | `false` | Requires a second press on the same row. Built-in pickers bind destructive actions to `ctrl-k` with `confirm`; use the same key for delete, remove, or kill actions. |
+
+On an action with `"copy":true` (`pick-copy`), rozi copies the marked IDs in order, or the
+highlighted ID if nothing is marked. Disabled rows are never copied. rozi strips control characters
+within IDs and joins them with one newline between IDs. The action reply includes `"copied":true`
+only when the client accepts the clipboard write. Older clients ignore `copy`.
 
 rozi omits an action with an empty `id` or an invalid key chord.
 

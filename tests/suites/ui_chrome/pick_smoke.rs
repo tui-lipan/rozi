@@ -231,6 +231,7 @@ fn a_masked_prompt_hides_its_seed_value() {
                     )),
                     close: false,
                     confirm: false,
+                    copy: false,
                 }],
                 id: 1,
                 title: Some("Secrets".into()),

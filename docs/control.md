@@ -396,6 +396,7 @@ to a UI or session:
     "layout-control",
     "pane-control",
     "pane-reveal",
+    "pick-copy",
     "pick-multi",
     "pick-prompt-from-query",
     "pick-query-events",
@@ -461,6 +462,9 @@ binary treats every published row as an agent and keeps one publisher per pane.
 `remote-extension-runtime` means the binary can run
 [placed extension processes](writing-extensions.md#run-on-the-session-host), as a client and as a host. Both
 need it.
+
+`pick-copy` means a [picker action](control-protocol.md#actions) can copy row IDs to the
+clipboard on the machine showing the window.
 
 `pick-multi` means a [picker](#pickers) accepts `multi` and returns marked row IDs.
 

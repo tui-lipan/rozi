@@ -410,7 +410,9 @@ belongs to a retired generation, or that arrives from a different host.
 What the client honors depends on the command:
 
 - `pick`, `prompt`, `notify`, and `show-command`/`hide-command` work anywhere. Pickers, prompts,
-  and notifications from a remote host name that host.
+  and notifications from a remote host name that host. When the user invokes a
+  [picker action](control-protocol.md#actions) with `"copy":true`, rozi copies the IDs on
+  the machine showing the picker, even when the extension runs over SSH.
 - `sidebar publish` works anywhere, into the extension's own stream tabs. Its rows are headed with
   the process's host and, for a session-bound placement, its session.
 - `menu publish` works anywhere, into the extension's own stream menus. A process on another host

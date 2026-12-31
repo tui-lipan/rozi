@@ -57,6 +57,9 @@ pub struct PickAction {
     /// and moving the highlight disarms it.
     #[serde(default)]
     pub confirm: bool,
+    /// Copy the marked IDs or the highlighted ID on the client when this action fires.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub copy: bool,
 }
 
 /// How a pick action describes the stacked text prompt.

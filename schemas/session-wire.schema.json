@@ -7781,6 +7781,10 @@
           "description": "Require a second press to fire, the way the session and profile pickers arm a kill or a\ndelete. The armed row is struck through in the error colour with an `again to <label>` cue,\nand moving the highlight disarms it.",
           "type": "boolean"
         },
+        "copy": {
+          "description": "Copy the marked IDs or the highlighted ID on the client when this action fires.",
+          "type": "boolean"
+        },
         "id": {
           "description": "Returned to the caller as `action`.",
           "type": "string"

@@ -178,6 +178,45 @@ pub(crate) fn launcher_picker(
     use crate::ops::context_menu::{ContextMenuMsg, agents};
     use crate::view::context_menu::{launcher_detail, launcher_label};
 
+    if let Some(query) = &picker.project_query {
+        let mut rows = Vec::new();
+        if ctx.state.current().path_family.is_absolute(query) && !query.contains(char::is_control) {
+            rows.push(SearchEntry::Item(
+                SearchItem::new(query.clone(), query.clone()).description("Use folder"),
+            ));
+        } else {
+            for (path, branch) in &picker.projects {
+                let mut label = crate::state::projects::path_name(path);
+                if let Some(branch) = branch {
+                    label.push_str(&format!(" · {branch}"));
+                }
+                let item = SearchItem::new(label, path.clone())
+                    .alias(path.clone())
+                    .description(path.clone());
+                rows.push(SearchEntry::Item(item));
+            }
+        }
+        return OverlayPalette::new(
+            "Choose project",
+            agents::PROJECT_KEY,
+            Msg::ContextMenu(ContextMenuMsg::ProjectChosen(None)),
+            72,
+        )
+        .entries(rows)
+        .item_key(|item| item.value.clone().into())
+        .placeholder("Search projects or enter an absolute folder path…")
+        .initial_query(query.clone())
+        .empty_text("Enter a full folder path on this host")
+        .on_query_change(
+            ctx.link()
+                .callback(|query| Msg::ContextMenu(ContextMenuMsg::ProjectQuery(query))),
+        )
+        .on_activate(ctx.link().callback(|event: SearchEvent<String>| {
+            Msg::ContextMenu(ContextMenuMsg::ProjectChosen(Some(event.item.value)))
+        }))
+        .render(ctx);
+    }
+
     let agents = picker.agents.as_deref().unwrap_or_default();
     let rows: Vec<_> = agents
         .iter()
@@ -202,6 +241,14 @@ pub(crate) fn launcher_picker(
         .filter(|i| visible.contains(i))
         .or_else(|| visible.first().copied());
     let mut actions = Vec::new();
+    if picker.worktree.is_none() {
+        actions.push(OverlayAction::new(
+            "ctrl-p",
+            "project",
+            Msg::ContextMenu(ContextMenuMsg::LauncherProjects),
+            true,
+        ));
+    }
     let can_add = agents::can_add(&ctx.state);
     let armed = picker.pending_delete.filter(|i| selected == Some(*i));
     if let Some(index) = selected
@@ -247,13 +294,22 @@ pub(crate) fn launcher_picker(
             "Launch pane · {}",
             crate::view::vocabulary::checkout_branch(tree)
         ),
-        None => "Launch pane".to_string(),
+        None => match picker.cwd.as_deref() {
+            Some(path) => {
+                let room = usize::from(ctx.viewport().w.min(72)).saturating_sub(23);
+                format!(
+                    "Launch pane · {}",
+                    crate::view::sidebar::truncate_start(path, room)
+                )
+            }
+            None => "Launch pane · Home".to_string(),
+        },
     };
     OverlayPalette::new(
         title,
         agents::PICKER_KEY,
         Msg::ContextMenu(ContextMenuMsg::LauncherBack),
-        60,
+        72,
     )
     .entries(rows.into_iter().map(SearchEntry::Item).collect())
     // A custom command can have the same display name as an installed agent.

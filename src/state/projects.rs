@@ -31,6 +31,35 @@ struct Work<'a> {
 }
 
 impl State {
+    /// One row per checkout on the launch host. Include the starting directory even when
+    /// it is below a checkout root, or outside Git altogether.
+    pub(crate) fn launch_projects(&self, cwd: Option<&str>) -> Vec<(String, Option<String>)> {
+        let host = self.current();
+        let live: Vec<_> = self
+            .navigation_attachments()
+            .map(|attachment| (attachment, live_project_summaries(attachment)))
+            .collect();
+        let mut paths = std::collections::BTreeMap::new();
+        for item in project_work(self, &live) {
+            let path = &item.summary.root;
+            if item.host == host.remote_target.as_ref()
+                && host.path_family.is_absolute(path)
+                && !path.contains(char::is_control)
+            {
+                paths
+                    .entry(host.path_family.identity(path))
+                    .or_insert_with(|| (path.clone(), item.summary.branch.clone()));
+            }
+        }
+        let mut rows = Vec::new();
+        if let Some(path) = cwd.filter(|path| !path.contains(char::is_control)) {
+            let key = host.path_family.identity(path);
+            rows.push(paths.remove(&key).unwrap_or_else(|| (path.into(), None)));
+        }
+        rows.extend(paths.into_values());
+        rows
+    }
+
     /// The Projects tab's sections: one per host with work or a failed connection to show.
     pub fn project_sections(&self) -> Vec<TreeSection> {
         let live: Vec<_> = self
@@ -598,6 +627,35 @@ mod tests {
             crate::config::Config::default(),
             tui_lipan::Theme::default(),
         )
+    }
+
+    #[test]
+    fn launcher_keeps_distinct_checkouts_and_only_the_current_host() {
+        let mut state = state();
+        let target = RemoteTarget::Alias("workbox".into());
+        state.current_mut().remote_target = Some(target.clone());
+        state.current_mut().path_family = crate::platform::paths::PathFamily::Posix;
+        state.remote.projects.insert(
+            target,
+            vec![
+                summary("one", "/a/shop", None, "main", &[1]),
+                summary("two", "/a/shop", None, "main", &[2]),
+                summary("two", "/b/shop", Some("/a/shop"), "topic", &[3]),
+            ],
+        );
+        state.local_agent_snapshot = Some(crate::session::discovery::LocalAgentSnapshot {
+            sessions: vec![],
+            agents: vec![],
+            projects: vec![summary("dev", "/local", None, "main", &[1])],
+        });
+        assert_eq!(
+            state.launch_projects(Some("/a/shop/src")),
+            vec![
+                ("/a/shop/src".into(), None),
+                ("/a/shop".into(), Some("main".into())),
+                ("/b/shop".into(), Some("topic".into())),
+            ]
+        );
     }
 
     fn outline(sections: &[TreeSection]) -> Vec<String> {

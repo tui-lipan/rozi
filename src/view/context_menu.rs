@@ -413,8 +413,12 @@ fn agents_menu(
         }
         rows.push(row);
     }
+    rows.push(ContextMenuEntry::separator());
+    rows.push(ContextMenuEntry::action(
+        crate::ops::context_menu::agents::PROJECT_ENTRY,
+        "Choose project…",
+    ));
     if !editors.is_empty() {
-        rows.push(ContextMenuEntry::separator());
         rows.push(ContextMenuEntry::submenu(
             "configure-agents",
             "Configure launchers",

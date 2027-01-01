@@ -4328,6 +4328,22 @@ fn spawn_from_follower_is_rejected() {
     assert!(server.panes.is_empty());
 }
 
+#[test]
+fn command_in_a_missing_project_is_never_started_at_home() {
+    let mut server = SessionServer::new_named("dev");
+    let (client, _stream) = attach_client(&mut server);
+    let mut spawn = local_spawn(1, 1);
+    let ClientMessage::SpawnPane { cwd, .. } = &mut spawn else {
+        unreachable!()
+    };
+    *cwd = Some("/no/such/path/rozi-should-not-exist".into());
+    let replies = server.handle_message(client, spawn);
+    assert!(replies.iter().any(|(_, msg)| {
+        matches!(msg, ServerMessage::SpawnResult { ok: false, error: Some(error), .. }
+            if error.contains("directory unavailable"))
+    }));
+}
+
 fn local_spawn(pane_id: PaneId, generation: u64) -> ClientMessage {
     ClientMessage::SpawnPane {
         placement: None,

@@ -33,6 +33,12 @@ pub struct LauncherPicker {
     pub reveal: Option<String>,
     /// The picker holds a fixed list until an edit refreshes it.
     pub pending_delete: Option<usize>,
+    /// Keep a right-click's placement independent of the directory choice.
+    pub target: Option<ContextMenuTarget>,
+    pub cwd: Option<String>,
+    /// The project search replaces the launcher list without disturbing its filter.
+    pub project_query: Option<String>,
+    pub projects: Vec<(String, Option<String>)>,
     /// The checkout chosen before opening this picker, even if a refresh moves the row.
     pub worktree: Option<Box<crate::git::worktrees::WorktreeInfo>>,
 }

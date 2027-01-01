@@ -9,7 +9,7 @@ mod user_tabs;
 mod worktrees;
 
 pub(crate) use panes::pane_identity;
-pub(crate) use row::SidebarRow;
+pub(crate) use row::{SidebarRow, truncate_start};
 
 use tui_lipan::prelude::*;
 use tui_lipan::{

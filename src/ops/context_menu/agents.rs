@@ -109,6 +109,9 @@ pub(crate) fn activate(
     offered: &[LaunchableAgent],
     entry: &str,
 ) -> Update {
+    if entry == PROJECT_ENTRY {
+        return open_at(ctx, None, Some(target.clone()));
+    }
     if let Some(index) = entry.strip_prefix(EDIT_PREFIX) {
         return index
             .parse::<usize>()
@@ -126,7 +129,7 @@ pub(crate) fn activate(
     else {
         return Update::full();
     };
-    launch(ctx, source, agent, None)
+    launch(ctx, source, agent, None, None)
 }
 
 pub(crate) fn launch_from_sidebar(ctx: &mut Context<AppRoot>, index: usize) -> Update {
@@ -134,7 +137,7 @@ pub(crate) fn launch_from_sidebar(ctx: &mut Context<AppRoot>, index: usize) -> U
         return Update::none();
     };
     let source = ctx.state.focused_pane();
-    launch(ctx, source, &entry, None)
+    launch(ctx, source, &entry, None, None)
 }
 
 fn launch(
@@ -142,6 +145,7 @@ fn launch(
     source: Option<PaneId>,
     agent: &LaunchableAgent,
     worktree: Option<WorktreeInfo>,
+    cwd: Option<String>,
 ) -> Update {
     let launch = match (&agent.argv, &agent.command) {
         (Some(argv), _) => PaneLaunch::direct(argv.clone()),
@@ -158,10 +162,16 @@ fn launch(
     };
     super::admitted(ctx, Action::Spawn, |ctx| match worktree {
         Some(tree) => crate::ops::worktrees::launch_at(ctx, tree, launch),
-        None => crate::ops::user_command::open_in_session(ctx, launch, source),
+        None => {
+            let cwd =
+                cwd.or_else(|| crate::ops::user_command::launch_directory(&ctx.state, source));
+            crate::ops::user_command::open_in_session(ctx, launch, source, cwd)
+        }
     })
 }
 
+pub(crate) const PROJECT_ENTRY: &str = "agent:project";
+pub(crate) const PROJECT_KEY: &str = "rozi-launch-project";
 pub(crate) const PICKER_KEY: &str = "rozi-agent-launcher";
 
 pub(crate) fn open_picker(ctx: &mut Context<AppRoot>) -> Update {
@@ -172,7 +182,27 @@ pub(crate) fn open_picker_for(
     ctx: &mut Context<AppRoot>,
     worktree: Option<WorktreeInfo>,
 ) -> Update {
+    open_at(ctx, worktree, None)
+}
+
+fn source(state: &State, target: Option<&ContextMenuTarget>) -> Option<PaneId> {
+    match target {
+        Some(ContextMenuTarget::Pane { id, .. }) => Some(*id),
+        Some(_) => None,
+        None => state.focused_pane(),
+    }
+}
+
+fn open_at(
+    ctx: &mut Context<AppRoot>,
+    worktree: Option<WorktreeInfo>,
+    target: Option<ContextMenuTarget>,
+) -> Update {
     let epoch = ctx.state.runtime_epoch;
+    let cwd =
+        crate::ops::user_command::launch_directory(&ctx.state, source(&ctx.state, target.as_ref()));
+    let choosing = target.is_some();
+    let projects = ctx.state.launch_projects(cwd.as_deref());
     // A previous menu request may still be in flight. Only the new list should populate the picker.
     ctx.state.pending_attached_controls.retain(|_, pending| {
         pending.epoch != epoch || !matches!(pending.reply, AttachedReply::LaunchableAgents)
@@ -184,12 +214,55 @@ pub(crate) fn open_picker_for(
         selected: None,
         reveal: None,
         pending_delete: None,
+        target,
+        cwd,
+        projects,
+        project_query: choosing.then(String::new),
         worktree: worktree.map(Box::new),
     });
     ctx.state.sidebar.focused = false;
     ctx.state.show_palette = false;
-    ctx.request_focus(PICKER_KEY);
+    ctx.request_focus(if choosing { PROJECT_KEY } else { PICKER_KEY });
     refresh(ctx);
+    Update::full()
+}
+
+pub(super) fn projects(ctx: &mut Context<AppRoot>) -> Update {
+    let Some(picker) = ctx
+        .state
+        .launcher_picker
+        .as_mut()
+        .filter(|p| p.worktree.is_none())
+    else {
+        return Update::none();
+    };
+    picker.pending_delete = None;
+    picker.project_query = Some(String::new());
+    ctx.request_focus(PROJECT_KEY);
+    Update::full()
+}
+
+pub(super) fn finish_project(ctx: &mut Context<AppRoot>, path: Option<String>) -> Update {
+    let Some(picker) = ctx
+        .state
+        .launcher_picker
+        .as_mut()
+        .filter(|p| p.project_query.is_some())
+    else {
+        return Update::none();
+    };
+    if let Some(path) = path {
+        // Reopening the list should highlight the chosen folder, including a typed one.
+        let branch = picker
+            .projects
+            .iter()
+            .position(|(root, _)| root == &path)
+            .and_then(|i| picker.projects.remove(i).1);
+        picker.projects.insert(0, (path.clone(), branch));
+        picker.cwd = Some(path);
+    }
+    picker.project_query = None;
+    ctx.request_focus(PICKER_KEY);
     Update::full()
 }
 
@@ -334,9 +407,23 @@ pub(super) fn choose(ctx: &mut Context<AppRoot>, index: usize) -> Update {
         return Update::none();
     };
     let worktree = picker.worktree.as_deref().cloned();
-    let source = ctx.state.focused_pane();
+    if picker.project_query.is_some() {
+        return Update::none();
+    }
+    if let Some(target) = &picker.target
+        && !super::target_live(&ctx.state, target)
+    {
+        return back(ctx);
+    }
+    let source = source(&ctx.state, picker.target.as_ref());
+    let cwd = picker.cwd.clone();
+    if let Some(ContextMenuTarget::SpatialCanvas(_, at)) = picker.target {
+        ctx.state.spatial_spawn_at = Some(at);
+    }
     let closed = back(ctx);
-    closed.merge(launch(ctx, source, &agent, worktree))
+    let update = closed.merge(launch(ctx, source, &agent, worktree, cwd));
+    ctx.state.spatial_spawn_at = None;
+    update
 }
 
 pub(crate) const EDIT_PREFIX: &str = "agent:edit:";
@@ -714,6 +801,29 @@ mod tests {
                 })
                 .unwrap();
             backend.render();
+            let project = if cfg!(windows) {
+                "C:/work/my project"
+            } else {
+                "/work/my project"
+            };
+            backend
+                .send_key(KeyEvent::new(KeyCode::Char('p'), KeyMods::CTRL))
+                .unwrap();
+            backend.render();
+            for ch in project.chars() {
+                press(&mut backend, KeyCode::Char(ch));
+            }
+            press(&mut backend, KeyCode::Enter);
+            let picker = backend.state().launcher_picker.as_ref().unwrap();
+            assert_eq!(picker.query, "codex");
+            assert_eq!(picker.cwd.as_deref(), Some(project));
+            assert_eq!(picker.projects[0].0, project);
+            backend
+                .send_key(KeyEvent::new(KeyCode::Char('p'), KeyMods::CTRL))
+                .unwrap();
+            backend.render();
+            press(&mut backend, KeyCode::Esc);
+            assert_eq!(backend.state().active_workspace_ref().panes.len(), 1);
             press(&mut backend, KeyCode::Enter);
             assert!(backend.state().launcher_picker.is_none());
             let panes = &backend.state().active_workspace_ref().panes;
@@ -723,6 +833,11 @@ mod tests {
                 .find_map(|pane| pane.identity.launch.as_ref())
                 .unwrap();
             assert_eq!(launch.argv(), Some(argv.as_slice()));
+            assert!(
+                panes
+                    .iter()
+                    .any(|pane| pane.identity.cwd.as_deref() == Some(project))
+            );
         });
     }
 

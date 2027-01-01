@@ -704,22 +704,16 @@ jobs:
       needs.release_source.outputs.metadata_only != 'true' &&
       (needs.release_notes.result == 'success' || needs.release_notes.result == 'skipped') }}
     runs-on: ${{ matrix.os }}
-    strategy: &native-installers
+    strategy:
       fail-fast: false
       matrix:
         include:
           - target: aarch64-apple-darwin
             os: macos-latest
-            archive: tar.gz
-            installer: dmg
           - target: x86_64-apple-darwin
             os: macos-latest
-            archive: tar.gz
-            installer: dmg
           - target: x86_64-pc-windows-msvc
             os: windows-latest
-            archive: zip
-            installer: msi
     env:
       TARGET: ${{ matrix.target }}
       CARGO_TARGET_X86_64_APPLE_DARWIN_RUSTFLAGS: -C llvm-args=-align-loops=64
@@ -771,48 +765,27 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  desktop_installers:
-    name: package desktop installer ${{ matrix.target }}
+  # Both targets run on Apple Silicon. Keep the four compilations parallel, then
+  # queue one Mac for the two short packaging runs. Check all inputs before signing.
+  macos_installers:
+    name: package desktop installers macOS
     needs: [package, desktop_build]
     if: >-
       ${{ !cancelled() && needs.package.result == 'success' && needs.desktop_build.result == 'success' }}
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-latest
     environment: ${{ github.event_name == 'push' && 'release' || 'desktop-preview' }}
     permissions:
       actions: read
       contents: read
-    strategy: *native-installers
-    env:
-      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Download the matching CLI archive
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: archive-${{ matrix.target }}
-          path: cli-archive
-
-      - name: Download the matching desktop binary
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: native-window-${{ matrix.target }}
-          path: payload
-
-      - name: Download the Windows desktop launcher
-        if: matrix.installer == 'msi'
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: windows-desktop-launcher
-          path: payload
-
-      - name: Stage and check the matching binaries
-        id: build
+      - &installer-version
+        name: Check installer version
+        id: version
         shell: bash
-        env:
-          ARCHIVE: ${{ matrix.archive }}
         run: |
           set -euo pipefail
           version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
@@ -820,40 +793,151 @@ jobs:
           if [[ "$GITHUB_EVENT_NAME" == push ]]; then
             test "$GITHUB_REF_NAME" = "v$version"
           fi
-          stem="rozi-$version-$TARGET"
-          mkdir cli
-          if [[ "$ARCHIVE" == zip ]]; then
-            7z x "cli-archive/$stem.zip" -ocli >/dev/null
-            cp "cli/$stem/rozi.exe" "cli/$stem/conpty.dll" "cli/$stem/OpenConsole.exe" payload/
-            suffix=.exe
-          else
-            tar -xzf "cli-archive/$stem.tar.gz" -C cli
-            cp "cli/$stem/rozi" payload/
-            chmod +x payload/rozi-desktop
-            suffix=
-          fi
-          "payload/rozi-desktop$suffix" --version | grep -Fx "rozi $version"
-          "payload/rozi$suffix" --version | grep -Fx "rozi $version"
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - name: Build, sign and verify macOS disk image
-        if: matrix.installer == 'dmg'
+      - name: Download archive-aarch64-apple-darwin
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archive-aarch64-apple-darwin
+          path: payload/aarch64-apple-darwin
+
+      - name: Download native-window-aarch64-apple-darwin
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-window-aarch64-apple-darwin
+          path: payload/aarch64-apple-darwin
+
+      - name: Download archive-x86_64-apple-darwin
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archive-x86_64-apple-darwin
+          path: payload/x86_64-apple-darwin
+
+      - name: Download native-window-x86_64-apple-darwin
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-window-x86_64-apple-darwin
+          path: payload/x86_64-apple-darwin
+
+      - name: Stage and check both macOS payloads
         shell: bash
         env:
-          VERSION: ${{ steps.build.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            payload="payload/$target"
+            stem="rozi-$VERSION-$target"
+            tar -xzf "$payload/$stem.tar.gz" -C "$payload" "$stem/rozi"
+            chmod +x "$payload/rozi-desktop"
+            "$payload/rozi-desktop" --version | grep -Fx "rozi $VERSION"
+            "$payload/$stem/rozi" --version | grep -Fx "rozi $VERSION"
+          done
+
+      - name: Build, sign and verify both macOS disk images
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
           APPLE_DEVELOPER_ID_P12: ${{ github.event_name == 'push' && secrets.APPLE_DEVELOPER_ID_P12 || '' }}
           APPLE_DEVELOPER_ID_P12_PASSWORD: ${{ github.event_name == 'push' && secrets.APPLE_DEVELOPER_ID_P12_PASSWORD || '' }}
           APPLE_NOTARY_KEY_ID: ${{ github.event_name == 'push' && secrets.APPLE_NOTARY_KEY_ID || '' }}
           APPLE_NOTARY_ISSUER_ID: ${{ github.event_name == 'push' && secrets.APPLE_NOTARY_ISSUER_ID || '' }}
           APPLE_NOTARY_KEY: ${{ github.event_name == 'push' && secrets.APPLE_NOTARY_KEY || '' }}
-        run: tools/release/package-desktop-macos.sh "$VERSION" "$TARGET" payload/rozi-desktop payload/rozi native-dist desktop-dist
+        run: |
+          set -euo pipefail
+          for target in aarch64-apple-darwin x86_64-apple-darwin; do
+            payload="payload/$target"
+            tools/release/package-desktop-macos.sh "$VERSION" "$target" \
+              "$payload/rozi-desktop" "$payload/rozi-$VERSION-$target/rozi" native-dist desktop-dist
+          done
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-installer-aarch64-apple-darwin
+          path: native-dist/*-aarch64-apple-darwin*.dmg
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 14
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-archive-aarch64-apple-darwin
+          path: desktop-dist/*-aarch64-apple-darwin.tar.gz
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 14
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-installer-x86_64-apple-darwin
+          path: native-dist/*-x86_64-apple-darwin*.dmg
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 14
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-archive-x86_64-apple-darwin
+          path: desktop-dist/*-x86_64-apple-darwin.tar.gz
+          if-no-files-found: error
+          overwrite: false
+          retention-days: 14
+
+  windows_installer:
+    name: package desktop installer x86_64-pc-windows-msvc
+    needs: [package, desktop_build]
+    if: >-
+      ${{ !cancelled() && needs.package.result == 'success' && needs.desktop_build.result == 'success' }}
+    runs-on: windows-latest
+    environment: ${{ github.event_name == 'push' && 'release' || 'desktop-preview' }}
+    permissions:
+      actions: read
+      contents: read
+    env:
+      TARGET: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - *installer-version
+
+      - name: Download the matching CLI archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archive-${{ env.TARGET }}
+          path: cli-archive
+
+      - name: Download the matching desktop binary
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: native-window-${{ env.TARGET }}
+          path: payload
+
+      - name: Download the Windows desktop launcher
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-desktop-launcher
+          path: payload
+
+      - name: Stage and check the matching binaries
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          stem="rozi-$VERSION-$TARGET"
+          mkdir cli
+          7z x "cli-archive/$stem.zip" -ocli >/dev/null
+          cp "cli/$stem/rozi.exe" "cli/$stem/conpty.dll" "cli/$stem/OpenConsole.exe" payload/
+          payload/rozi-desktop.exe --version | grep -Fx "rozi $VERSION"
+          payload/rozi.exe --version | grep -Fx "rozi $VERSION"
 
       - name: Select Windows signing mode
-        if: matrix.installer == 'msi'
         id: windows-mode
         shell: bash
         env:
-          VERSION: ${{ steps.build.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
           SIGNPATH_API_TOKEN: ${{ github.event_name == 'push' && secrets.SIGNPATH_API_TOKEN || '' }}
           SIGNPATH_ORGANIZATION_ID: ${{ github.event_name == 'push' && secrets.SIGNPATH_ORGANIZATION_ID || '' }}
           SIGNPATH_PROJECT: ${{ vars.SIGNPATH_PROJECT }}
@@ -916,10 +1000,9 @@ jobs:
           }
 
       - name: Package Windows desktop relswap archive
-        if: matrix.installer == 'msi'
         shell: bash
         env:
-          VERSION: ${{ steps.build.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           stem="rozi-desktop-$VERSION-$TARGET"
@@ -931,10 +1014,9 @@ jobs:
           rm -rf "desktop-dist/$stem"
 
       - name: Build the per-user Windows installer
-        if: matrix.installer == 'msi'
         shell: pwsh
         env:
-          VERSION: ${{ steps.build.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
           INSTALLER: ${{ steps.windows-mode.outputs.filename }}
           SIGN: ${{ steps.windows-mode.outputs.sign }}
         run: |
@@ -976,34 +1058,31 @@ jobs:
           }
 
       - name: Smoke-test an install, upgrade, and uninstall
-        if: matrix.installer == 'msi'
         shell: pwsh
         env:
           INSTALLER: ${{ steps.windows-mode.outputs.filename }}
-          VERSION: ${{ steps.build.outputs.version }}
+          VERSION: ${{ steps.version.outputs.version }}
         run: tools/release/check-desktop-windows.ps1 -Installer "native-dist/$env:INSTALLER" -Payload payload -Version $env:VERSION
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-installer-${{ matrix.target }}
-          path: native-dist/*.${{ matrix.installer }}
+          name: desktop-installer-${{ env.TARGET }}
+          path: native-dist/*.msi
           if-no-files-found: error
           overwrite: false
           retention-days: 14
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: desktop-archive-${{ matrix.target }}
-          path: |
-            desktop-dist/*.tar.gz
-            desktop-dist/*.zip
+          name: desktop-archive-${{ env.TARGET }}
+          path: desktop-dist/*.zip
           if-no-files-found: error
           overwrite: false
           retention-days: 14
 
   sign_release:
     name: sign verified release
-    needs: [release_source, release_scripts, package, release_notes, desktop_package, desktop_build, desktop_installers]
+    needs: [release_source, release_scripts, package, release_notes, desktop_package, desktop_build, macos_installers, windows_installer]
     if: >-
       !cancelled()
       && github.event_name == 'push'
@@ -1012,7 +1091,8 @@ jobs:
       && needs.release_scripts.result == 'success'
       && needs.package.result == 'success'
       && needs.desktop_build.result == 'success'
-      && needs.desktop_installers.result == 'success'
+      && needs.macos_installers.result == 'success'
+      && needs.windows_installer.result == 'success'
       && needs.release_notes.result == 'success'
       && needs.desktop_package.result == 'success'
     runs-on: ubuntu-latest

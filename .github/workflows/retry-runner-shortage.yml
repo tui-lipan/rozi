@@ -3,7 +3,7 @@ name: Retry runner shortages
 # GitHub cancels a job it cannot assign to a hosted runner. macOS jobs hit this when GitHub is
 # short of macOS runners, and a release or the master CI run it depends on then fails for nothing
 # in the change. This reruns the failed jobs of such a run, up to five attempts in all. A run with
-# a desktop installer missing that exact job's CLI archive can also retry. Any independent
+# a desktop installer missing that exact job's artifact can also retry. Any independent
 # failure or cancellation by a newer push blocks the retry.
 #
 # `workflow_run` always runs this file from the default branch, so the script checked out below

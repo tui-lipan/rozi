@@ -31,23 +31,36 @@ def never_ran(job: dict[str, Any]) -> bool:
     return not job.get("runner_id") and not job.get("steps")
 
 
-def missing_cli_archive(job: dict[str, Any], errors: list[str], starved: list[str]) -> bool:
-    """A desktop preview can start even when its matching package job never ran."""
-    prefix = "package desktop installer "
-    if job["conclusion"] != "failure" or not job["name"].startswith(prefix):
-        return False
-    target = job["name"].removeprefix(prefix)
-    if f"package {target}" not in starved:
+def missing_installer_input(job: dict[str, Any], errors: list[str], starved: list[str]) -> bool:
+    """An installer can start even when a matrix job never got a runner."""
+    if job["conclusion"] != "failure" or len(errors) != 1:
         return False
     failed_steps = [
         step["name"] for step in job.get("steps", []) if step.get("conclusion") in FAILED
     ]
-    expected = f"Unable to download artifact(s): Artifact not found for name: archive-{target}"
-    return (
-        failed_steps == ["Download the matching CLI archive"]
-        and len(errors) == 1
-        and errors[0].partition("\n")[0].rstrip() == expected
-    )
+    error = errors[0].partition("\n")[0].rstrip()
+
+    def missing(artifact: str, producer: str, step: str) -> bool:
+        return (
+            producer in starved
+            and failed_steps == [step]
+            and error == f"Unable to download artifact(s): Artifact not found for name: {artifact}"
+        )
+
+    if job["name"] == "package desktop installers macOS":
+        for target in ("aarch64-apple-darwin", "x86_64-apple-darwin"):
+            for prefix, producer in (("archive", "package"), ("native-window", "build desktop")):
+                artifact = f"{prefix}-{target}"
+                if missing(artifact, f"{producer} {target}", f"Download {artifact}"):
+                    return True
+        return False
+
+    # Windows and older runs have one installer job per target.
+    prefix = "package desktop installer "
+    if not job["name"].startswith(prefix):
+        return False
+    target = job["name"].removeprefix(prefix)
+    return missing(f"archive-{target}", f"package {target}", "Download the matching CLI archive")
 
 
 def decide(
@@ -69,7 +82,7 @@ def decide(
         else:
             other_failures.append(job)
     for job in other_failures:
-        if not missing_cli_archive(job, annotations.get(job["id"], []), starved):
+        if not missing_installer_input(job, annotations.get(job["id"], []), starved):
             return False, f"{job['name']} failed for another reason ({job['conclusion']})"
     if not starved:
         return False, "no job was left without a runner"

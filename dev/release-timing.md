@@ -1,4 +1,4 @@
-# Release timing for rozi 0.6.1
+# Release timing for rozi 0.6.1 and 0.6.2
 
 On 31 December 2026 the first draft run started at 00:08:28 UTC. The final publication
 workflow completed at 04:42:31 UTC. **4 h 34 min 03 s** includes the failed 0.6.0 attempt.
@@ -74,7 +74,7 @@ previews. A version-only PR skips this work. The tag still needs it.
 These are unsigned previews. They measure build overlap and queue delays. They cannot
 establish the time to publish a signed release.
 
-## Budget for the next release
+## Budget proposed after 0.6.1
 
 A tenfold improvement means **27m24s from draft to publication**. The following is a model
 using the successful attempt's job times, with no runner shortages. Measure it on a live run
@@ -88,7 +88,7 @@ before treating it as a result.
 | Tag | About 23 min for the slower parallel build, plus setup, artifact transfers, installers and 4m27s for publication | 30–35 min |
 | Total | No second release attempt | 70–75 min |
 
-The new build and installer split requests two extra Mac runners on tags and full previews.
+The build and installer split in #715 requested two extra Mac runners on tags and full previews.
 A delayed runner can erase the expected benefit. Record time to assignment and cancellations
 for both waves. The tag uses only artifacts produced by that run and keeps the full master CI,
 ABI, smoke, installer, signing and provenance checks.
@@ -100,6 +100,28 @@ Build unprivileged candidates on the exact merged SHA, validate their notes and 
 and keep signing gated on successful master CI, matching tag, source and artifact digests.
 Never promote PR binaries. The current patch keeps these stages sequential. The observed
 23-minute Windows desktop compile alone exceeds that pilot's build budget.
+
+## What happened on 0.6.2
+
+On 1 January 2027 the [draft](https://github.com/tui-lipan/rozi/actions/runs/53145180608)
+started at 13:29:14 UTC. [PR CI](https://github.com/tui-lipan/rozi/actions/runs/53146335855)
+took 4m50s and [master CI](https://github.com/tui-lipan/rozi/actions/runs/53146973558)
+took 24m42s. The [tag workflow](https://github.com/tui-lipan/rozi/actions/runs/53149784719)
+ran from 14:10:24 to 14:59:09, **48m45s** including the retry. Draft through publication took
+**1h29m55s**.
+
+The Windows builds finished within 20m12s of the tag. Both Mac desktop builds waited about
+five minutes for runners and finished last. The installer jobs became eligible at 14:38:02.
+The Intel DMG finished at 14:39:10 and the MSI at 14:39:35. GitHub cancelled the
+[ARM64 job](https://github.com/tui-lipan/rozi/actions/runs/53149784719/job/164596133742)
+at 14:53:04 without assigning a runner. Its retry took 1m31s on a runner and finished at
+14:54:55. That left signing waiting **15m20s** after the other installers finished.
+
+The workflow now requests one Mac for both DMGs and keeps the builds parallel. With the
+first Mac's start time and both measured job durations, the DMGs would have finished at
+14:40:41, saving about 14 minutes. This estimate depends on runner availability. When both
+runners start immediately, sequential packaging can take longer, especially with notarization.
+For the next tag compare the time from the last build finishing to all installers finishing.
 
 ## Repeat the measurement
 

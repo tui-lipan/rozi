@@ -1215,11 +1215,16 @@ mod tests {
             |spec, _cfg, stop, on_ready| {
                 step += 1;
                 match step {
-                    // 1. Pre-Ready bind race migrates to a free ephemeral port.
-                    1 => AttemptOutcome::ExitedBeforeReady {
-                        stderr: "bind [127.0.0.1]: Address already in use".into(),
-                        spawn_not_found: false,
-                    },
+                    // 1. Keep the contested port busy so the OS cannot hand it straight back
+                    //    when the worker asks for a fresh ephemeral port.
+                    1 => {
+                        *thief.lock().unwrap() =
+                            Some(TcpListener::bind(("127.0.0.1", spec.local_port)).unwrap());
+                        AttemptOutcome::ExitedBeforeReady {
+                            stderr: "bind [127.0.0.1]: Address already in use".into(),
+                            spawn_not_found: false,
+                        }
+                    }
                     // 2. First Ready locks in `spec.local_port`, then disconnects while another
                     //    local service steals that port.
                     2 => {

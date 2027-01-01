@@ -11,6 +11,8 @@ import {
   watch,
   type VNode,
 } from "vue";
+import FrontSwitch from "./FrontSwitch.vue";
+import { installMode, switchLikely, type InstallMode } from "./installMode";
 import { stageSwap } from "./stageSwap";
 import { highlightToml } from "./toml";
 
@@ -24,6 +26,9 @@ import { highlightToml } from "./toml";
  * - `data-label`   the tab or step name (falls back to the alt text)
  * - `data-caption` a sentence shown under the frame
  * - `data-code`    TOML shown under the caption, with `\n` for line breaks
+ * - `data-desktop` the same screen in rozi-desktop. The frame then shows whichever front end the
+ *   page is on (`installMode`) and holds the switch where the badge would be. Vite only resolves
+ *   `src`, so a page passes an imported URL here.
  *
  * `mode="tabs"` compares variants of one screen: themes, layouts, styles. `mode="steps"` walks a
  * flow in order, advancing on its own while in view unless the reader prefers reduced motion or
@@ -37,12 +42,15 @@ const props = withDefaults(
     mode?: "tabs" | "steps";
     title?: string;
     interval?: number;
+    /** What took the pictures, for the title bar; stills of the desktop window are not rozi's. */
+    badge?: string;
   }>(),
-  { mode: "tabs", title: "rozi", interval: 4200 },
+  { mode: "tabs", title: "rozi", interval: 4200, badge: "captured by rozi" },
 );
 
 type Shot = {
   src: string;
+  desktop?: string;
   alt: string;
   label: string;
   caption: string;
@@ -68,6 +76,7 @@ const shots = computed<Shot[]>(() =>
     const p = (node.props ?? {}) as Record<string, string>;
     return {
       src: p.src,
+      desktop: p["data-desktop"],
       alt: p.alt ?? "",
       label: p["data-label"] ?? p.alt ?? "",
       caption: p["data-caption"] ?? "",
@@ -78,18 +87,55 @@ const shots = computed<Shot[]>(() =>
 
 const active = defineModel<number>("active", { default: 0 });
 const current = computed(() => shots.value[active.value]);
+const twinned = computed(() => shots.value.some((shot) => shot.desktop));
+
+/** The front end on stage. It trails `installMode` until the picture has loaded. */
+const shown = ref<InstallMode>("cli");
+/** Set once the reader reaches for the desktop; until then its pictures are not fetched. */
+const desktop = ref(false);
+const srcOf = (shot: Shot, front: InstallMode) => (front === "app" && shot.desktop) || shot.src;
+const currentSrc = computed(() => srcOf(current.value, shown.value));
+/** Every picture in the stage. The first one sizes it, so the twins come last. */
+const takes = computed(() => {
+  const own = shots.value.map((shot, index) => ({ src: shot.src, alt: shot.alt, index }));
+  const twins = shots.value.flatMap((shot, index) =>
+    shot.desktop ? [{ src: shot.desktop, alt: `In rozi-desktop: ${shot.alt}`, index }] : [],
+  );
+  return desktop.value ? [...own, ...twins] : own;
+});
 const captioned = computed(() => shots.value.some((shot) => shot.caption || shot.code));
 
 const root = ref<HTMLElement>();
 const stage = ref<HTMLElement>();
 const tabs = ref<HTMLButtonElement[]>([]);
 
+function picture(src: string) {
+  return stage.value?.querySelector<HTMLElement>(`img[data-take="${CSS.escape(src)}"]`) ?? undefined;
+}
 /* Each switch slides the next shot in, forward the short way round. */
 watch(active, (now, before) => {
-  const imgs = stage.value?.querySelectorAll<HTMLElement>("img");
-  if (!imgs) return;
+  const next = picture(srcOf(shots.value[now], shown.value));
   const count = shots.value.length;
-  stageSwap(imgs[now], imgs[before], (now - before + count) % count <= count / 2);
+  if (next) {
+    stageSwap(next, picture(srcOf(shots.value[before], shown.value)), (now - before + count) % count <= count / 2);
+  }
+});
+watch(switchLikely, () => {
+  if (twinned.value) desktop.value = true;
+});
+/* The page changed front end: fetch the picture first, then slide it in over the last one. */
+watch(installMode, async (front) => {
+  if (!twinned.value) return;
+  if (front === "app") desktop.value = true;
+  const image = new Image();
+  image.src = srcOf(current.value, front);
+  await image.decode().catch(() => {});
+  if (front !== installMode.value) return;
+  const last = picture(currentSrc.value);
+  shown.value = front;
+  await nextTick();
+  const next = picture(currentSrc.value);
+  if (next) stageSwap(next, last, front === "app");
 });
 const zoomed = ref(false);
 const dialog = ref<HTMLDialogElement>();
@@ -160,11 +206,13 @@ let motion: MediaQueryList | undefined;
 const onMotion = () => (reducedMotion.value = motion!.matches);
 
 onMounted(() => {
+  shown.value = installMode.value;
+  desktop.value = shown.value === "app" || switchLikely.value;
   motion = window.matchMedia("(prefers-reduced-motion: reduce)");
   onMotion();
   motion.addEventListener("change", onMotion);
   observer = new IntersectionObserver(
-    ([entry]) => (inView.value = entry.intersectionRatio >= 0.6),
+    (entries) => (inView.value = entries[entries.length - 1].intersectionRatio >= 0.6),
     { threshold: [0, 0.6, 1] },
   );
   if (root.value) observer.observe(root.value);
@@ -215,7 +263,8 @@ onBeforeUnmount(() => {
         <span class="rz-gallery-dots" aria-hidden="true"><i /><i /><i /></span>
         <span class="rz-gallery-title">{{ title }}</span>
         <span class="rz-gallery-end">
-          <span class="rz-gallery-badge"><i aria-hidden="true" />captured by rozi</span>
+          <FrontSwitch v-if="twinned" />
+          <span v-else class="rz-gallery-badge"><i aria-hidden="true" />{{ badge }}</span>
           <button
             type="button"
             class="rz-gallery-zoom"
@@ -237,13 +286,14 @@ onBeforeUnmount(() => {
         @click="openZoom"
       >
         <img
-          v-for="(shot, index) in shots"
-          :key="shot.src"
-          :src="shot.src"
-          :alt="index === active ? shot.alt : ''"
-          :aria-hidden="index !== active"
-          :class="{ active: index === active }"
-          :loading="index === 0 ? 'eager' : 'lazy'"
+          v-for="(take, order) in takes"
+          :key="take.src"
+          :src="take.src"
+          :data-take="take.src"
+          :alt="take.src === currentSrc ? take.alt : ''"
+          :aria-hidden="take.src !== currentSrc"
+          :class="{ active: take.src === currentSrc }"
+          :loading="order === 0 ? 'eager' : 'lazy'"
           decoding="async"
         />
       </button>
@@ -292,7 +342,7 @@ onBeforeUnmount(() => {
       @click.self="closeZoom"
       @keydown="onDialogKey"
     >
-      <img :src="current.src" :alt="current.alt" @click="closeZoom" />
+      <img :src="currentSrc" :alt="current.alt" @click="closeZoom" />
       <button type="button" class="rz-gallery-close" aria-label="Close" @click="closeZoom">
         Esc
       </button>

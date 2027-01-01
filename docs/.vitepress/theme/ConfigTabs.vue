@@ -77,21 +77,21 @@ mode = "pulse"   # the workspace tab pulses while a pane waits`,
   },
   {
     id: "sidebar",
-    note: "Add built-in tabs, launcher lists, and command tabs to one or two docked panels.",
+    note: "Add built-in tabs, launcher lists, and command tabs to panels in a left or right dock.",
     doc: "/sidebar",
     code: `[sidebar]
-width = 38
-position = "left"
+startup = true
 tabs = [
-  "activity", "panes", "sessions", "git",
-  { name = "files", show_hidden = true, explorer = true },
+  "activity", "agents", "files", "git",
   { name = "dev", label = "Dev", entries = [
     { label = "Run tests", run = "cargo test" },
     { label = "Git UI", popup = "lazygit", keep_open = false },
   ] },
-  { name = "branches", command = "git branch", interval = 15 },
+  { name = "branches", label = "Branches", command = "git branch", interval = 15 },
 ]
-panels = [["activity", "panes", "files"], ["git", "dev", "branches"]]`,
+layout = { left = { width = 38, panels = [
+  { tabs = ["activity", "agents", "files"] }, { tabs = ["git", "dev", "branches"] },
+] } }`,
   },
   {
     id: "rules",

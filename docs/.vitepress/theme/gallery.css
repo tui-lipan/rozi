@@ -157,10 +157,11 @@
 .rz-clips .rz-clips-stage {
     cursor: default;
 }
-/* Every picture on the site is rozi's own output - stills from its renderer,
-   clips from `rozi record` - and every frame says so in its title bar: the
-   dots and the badge share the space either side of the title equally, so
-   the title stays centred. On a phone the badge keeps only its dot. */
+/* A frame's title bar says where its picture comes from: a badge for rozi's
+   own output - stills from its renderer, clips from `rozi record` - or the
+   Terminal and Desktop switch (`FrontSwitch.vue`) where there is one of each.
+   The dots and the far end share the space either side of the title equally,
+   so the title stays centred. On a phone the badge keeps only its dot. */
 .rz-gallery-dots,
 .rz-gallery-end {
     flex: 1 1 0;
@@ -204,6 +205,67 @@
 @media (max-width: 480px) {
     .rz-gallery-badge {
         font-size: 0;
+    }
+}
+/* The switch: two words on one track, with the site's picked look on a thumb
+   that slides between them, as the hero's install box does it. */
+.rz-front {
+    position: relative;
+    display: inline-grid;
+    flex: none;
+    grid-template-columns: 1fr 1fr;
+    overflow: hidden;
+    border: 1px solid var(--vp-c-divider);
+    border-radius: 6px;
+}
+.rz-front button {
+    position: relative;
+    padding: 0 9px;
+    font-family: var(--vp-font-family-mono);
+    font-size: 11px;
+    line-height: 20px;
+    color: var(--vp-c-text-3);
+    background: none;
+    border: 0;
+    cursor: pointer;
+    transition: color 0.2s;
+}
+.rz-front button:hover {
+    color: var(--vp-c-text-2);
+}
+.rz-front button.active {
+    color: var(--vp-c-text-1);
+}
+.rz-front button:focus-visible {
+    outline: 2px solid var(--vp-c-brand-1);
+    outline-offset: -2px;
+}
+.rz-front-thumb {
+    position: absolute;
+    inset: 0 50% 0 0;
+    background: var(--rz-picked);
+    transition: transform 0.45s cubic-bezier(0.3, 1.25, 0.45, 1);
+}
+.rz-front[data-front="app"] .rz-front-thumb {
+    transform: translateX(100%);
+}
+/* On a phone the switch needs the room, so the title gives up its centring. */
+@media (max-width: 480px) {
+    .rz-gallery-bar:has(.rz-front) :is(.rz-gallery-dots, .rz-gallery-end) {
+        flex: none;
+    }
+    .rz-gallery-bar:has(.rz-front) .rz-gallery-title {
+        flex: 1;
+        text-align: left;
+    }
+    .rz-front button {
+        padding: 0 6px;
+        font-size: 10px;
+    }
+}
+@media (prefers-reduced-motion: reduce) {
+    .rz-front-thumb {
+        transition: none;
     }
 }
 /* Every clip's video is stacked in the stage; the first one sizes it, and
@@ -310,6 +372,7 @@
    The page gives it the corners, border, shadow, and glow, which spread freely past its edges. */
 .rz-clips-bare {
     position: relative;
+    display: grid;
     margin: 0;
 }
 /* The hero has no title bar to hold the full-screen button, so it sits on the
@@ -330,6 +393,7 @@
     }
 }
 .rz-clips-bare video {
+    grid-area: 1 / 1;
     display: block;
     width: 100%;
     height: auto;
@@ -341,6 +405,12 @@
         0 24px 48px -18px rgb(0 0 0 / 0.85),
         -60px -30px 140px -40px color-mix(in srgb, #fd4a80 55%, transparent),
         60px 50px 160px -40px color-mix(in srgb, #982bf2 65%, transparent);
+    opacity: 0;
+    pointer-events: none;
+}
+.rz-clips-bare video.active {
+    opacity: 1;
+    pointer-events: auto;
 }
 
 /* Steps: a numbered track under the frame. The active step carries a

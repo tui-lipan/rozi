@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { withBase } from "vitepress";
-import { onBeforeUnmount, onMounted, ref } from "vue";
-import { showInstall } from "./installMode";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { installMode, showInstall, switchLikely } from "./installMode";
 
 /**
  * "Bring your own terminal, or don't": rozi in a terminal beside rozi-desktop.
@@ -11,6 +11,9 @@ import { showInstall } from "./installMode";
  * rozi panes. Switching to the app is the one thing that really changes - the
  * terminal around rozi goes away - so that is the one thing that moves: it is
  * crushed, balled up, and thrown out, and the numbers fall as it goes.
+ *
+ * The cards are the page's front end choice (`installMode`), the same one the hero's install box
+ * and the galleries' switches hold, so picking one here turns every picture to it and back.
  */
 type Host = "terminal" | "app";
 const host = ref<Host>("terminal");
@@ -95,7 +98,7 @@ const tabs: {
     id: "app",
     label: "App",
     title: "As your terminal",
-    blurb: "rozi-desktop, a native window for Linux, macOS, and Windows.",
+    blurb: "rozi-desktop, a native window for Linux, macOS, and Windows. Brings the rozi command too.",
     lead: "rozi-desktop is the same rozi with no terminal around it. It draws panes on the GPU itself, so each pane is read once and nothing turns rozi's screen into escape sequences.",
     points: [
       ["Every key reaches rozi.", "No outer terminal claims a shortcut first. Key releases, input methods, and macOS Option keys arrive as typed."],
@@ -103,8 +106,8 @@ const tabs: {
       ["A real desktop app.", "A launcher icon, native notifications, live font settings, and labels for screen readers."],
     ],
     action: "Download rozi-desktop",
-    link: "/installation#install-the-native-window",
-    linkText: "Install guide",
+    link: "/desktop",
+    linkText: "About the app",
   },
 ];
 
@@ -151,6 +154,13 @@ function reducedMotion() {
   return window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+/** Picked from somewhere else on the page: nobody would see the throw, so skip it. */
+function offScreen() {
+  const box = figure.value?.getBoundingClientRect();
+  return !box || box.bottom < 0 || box.top > window.innerHeight;
+}
+watch(installMode, (mode) => pick(mode === "app" ? "app" : "terminal"));
+
 function pick(next: Host) {
   if (next === picked.value) return;
   picked.value = next;
@@ -158,7 +168,7 @@ function pick(next: Host) {
   clearEffects();
   heading.value = next;
   dropped.value = false;
-  if (reducedMotion()) {
+  if (reducedMotion() || offScreen()) {
     host.value = next;
     ghostHidden.value = next === "app";
     shownFacts.value = FACTS.map((fact) => fact[next]);
@@ -542,7 +552,10 @@ function onKey(event: KeyboardEvent) {
   }
 }
 
-onMounted(() => window.addEventListener("keydown", onKey));
+onMounted(() => {
+  window.addEventListener("keydown", onKey);
+  pick(installMode.value === "app" ? "app" : "terminal");
+});
 onBeforeUnmount(() => {
   run += 1;
   window.removeEventListener("keydown", onKey);
@@ -559,7 +572,13 @@ onBeforeUnmount(() => {
     </header>
 
     <!-- The same cards as "See it work", each above the column it leads. -->
-    <div class="lp-spot-tabs hx-tabs" role="tablist" aria-label="Where rozi runs">
+    <div
+      class="lp-spot-tabs hx-tabs"
+      role="tablist"
+      aria-label="Where rozi runs"
+      @pointerenter="switchLikely = true"
+      @focusin="switchLikely = true"
+    >
       <button
         v-for="tab in tabs"
         :key="tab.id"
@@ -568,7 +587,7 @@ onBeforeUnmount(() => {
         class="lp-spot-tab"
         :class="{ active: picked === tab.id, 'rz-glint': tab.id === 'app' }"
         :aria-selected="picked === tab.id"
-        @click="pick(tab.id)"
+        @click="installMode = tab.id === 'app' ? 'app' : 'cli'"
       >
         <span class="lp-spot-label">{{ tab.label }}</span>
         <b>{{ tab.title }}</b>

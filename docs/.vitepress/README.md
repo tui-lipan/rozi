@@ -45,7 +45,9 @@ page renamed out from under a cross-reference.
 | `theme/SnipTabs.vue` | The tabbed code panel `ConfigTabs` and the scripting samples share |
 | `theme/PaneLab.vue` | "First five minutes": the starter keys beside a small rozi that answers them. Focus it and press `Ctrl+B` then a key, or the key with `Alt`, or click a row; until the visitor touches it, it plays the keys itself. It models only what the list names, the way Dwindle, workspaces, and detach behave |
 | `theme/AgentTalk.vue` | "Agents ask agents": two agents in two panes, one asking the other for a review, played while on screen. Its command, request text, states, and title marks are rozi's real ones |
-| `theme/HostsCompare.vue` | "Bring your own terminal, or don't": `rozi` in a terminal beside `rozi-desktop`, as a two-column band with a code panel and the key-table style. Its measured numbers and how they were taken are in the comment above `FACTS` and in the footnote; it also holds the page's easter eggs. Each column ends on a button that scrolls to the hero's install box and switches it to that front end (`installMode.ts`) |
+| `theme/HostsCompare.vue` | "Bring your own terminal, or don't": `rozi` in a terminal beside `rozi-desktop`, as a two-column band with a code panel and the key-table style. Its measured numbers and how they were taken are in the comment above `FACTS` and in the footnote; it also holds the page's easter eggs. Its cards set the page's front end, and each column ends on a button that scrolls to the hero's install box (`installMode.ts`) |
+| `theme/installMode.ts` | Which front end the page shows, `cli` or `app`. The hero's toggle, the galleries' switches, and the `HostsCompare` cards all read and set it — see below |
+| `theme/FrontSwitch.vue` | The small Terminal / Desktop switch in a gallery's title bar, where the badge would be |
 | `theme/HeroInstall.vue` | The hero's install box: a Terminal / Desktop app toggle over `InstallTabs` and `DesktopDownload`, stacked in one `.rz-swap` cell |
 | `theme/DesktopDownload.vue` | The rozi-desktop download box, in the hero and on the installation page: a tab per build, preselected for the visitor's system. Direct links come from the release's file list at runtime, so they follow the `-unsigned` suffix; without it they open the release page |
 | `theme/DriftMarks.vue` | Small marks drifting in the landing's side margins on wide screens; they shy away from the pointer, and a click sends one spinning off. Any that would touch the hero recording or a large background mark is hidden |
@@ -55,12 +57,20 @@ page renamed out from under a cross-reference.
 
 ### The hero
 
-The landing hero plays `assets/captures/hero.mp4`, a recording of the real rozi. It is the
-`tiling` scene of the promo video, recorded with rozi's recorder, with the window's title bar
-stacked on top. The `agents` and `worktrees` showcase clips come from the same recordings, and
-`sessions` from the promo kit's `landing-sessions` scene. The `hero` clip in `tools/docs-captures/` still records a stand-in. The video is the window
+The landing hero plays `assets/captures/hero.mp4`, the `hero` clip of `tools/docs-captures/`, with
+the window's title bar stacked on top. The video is the window
 alone — title bar and terminal — and `ClipGallery`'s `bare` mode gives it the rounded corners,
 border, shadow, and glow in CSS, so the glow can spread past the video's edges. The repository README's `assets/demo.gif` is the same recording as a GIF.
+
+### Terminal and desktop twins
+
+Every clip and screenshot on the landing page has a twin: the same scene in the `rozi-desktop`
+window, saved as `desktop-NAME`. Picking **Desktop app** anywhere on the page swaps them all.
+`ClipGallery` takes the twin as a clip's `desktop`, and `CaptureGallery` as `data-desktop`. A
+twin is downloaded once the pointer or focus reaches a switch, and a clip carries on at the second it
+had reached. A switch answers within a quarter of a second: a twin still loading shows its poster. A landing picture without a twin stays on the terminal, so record both.
+
+"Full effects, or plain rozi" compares the desktop window's own looks and ignores the choice.
 
 ### Links that leave `docs/`
 

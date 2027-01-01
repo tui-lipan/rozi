@@ -245,7 +245,7 @@ Enable automatic opening of that combination at startup, or leave it hidden unti
 ```toml
 [sidebar]
 startup = true
-layout = { right = { width = 36, panels = [{ weight = 0.4, tabs = ["activity", "panes", "sessions"] }, { weight = 0.6, tabs = ["files", "git", "worktrees"] }] } }
+layout = { right = { width = 36, panels = [{ weight = 0.4, tabs = ["activity", "panes", "sessions"] }, { weight = 0.6, tabs = ["files", "git", "worktrees"] }] }, hidden = ["launchers", "agents", "projects"] }
 tab_style = "round"
 ```
 
@@ -370,7 +370,7 @@ clock_format = "%H:%M"
 
 [sidebar]
 startup = true
-layout = { right = { width = 34, panels = [{ weight = 0.4, tabs = ["activity", "panes", "sessions"] }, { weight = 0.6, tabs = ["files", "git", "worktrees"] }] } }
+layout = { right = { width = 34, panels = [{ weight = 0.4, tabs = ["activity", "panes", "sessions"] }, { weight = 0.6, tabs = ["files", "git", "worktrees"] }] }, hidden = ["launchers", "agents", "projects"] }
 tab_style = "round"
 
 [animations]

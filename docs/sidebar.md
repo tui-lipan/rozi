@@ -7,7 +7,7 @@ it, what each tab shows, and how to configure tabs or add your own.
 The sidebar belongs to your client. It is never part of a shared session layout.
 
 <CaptureGallery title="~/src/rozi — web">
-<img src="./assets/captures/sidebar.webp" alt="The sidebar on the left showing the Panes tab, listing each pane in the workspace beside the panes themselves" data-caption="The Panes tab lists every pane in the session. Ctrl+B, then PageDown moves to the next tab.">
+<img src="./assets/captures/sidebar.webp" alt="The sidebar on the left showing the Panes tab, listing each pane in the workspace beside the panes themselves" data-caption="The Panes tab lists every pane in the session. Ctrl+B, then B focuses the sidebar, and Tab moves to the next tab.">
 <img src="./assets/captures/sidebar-docks.webp" alt="Left and right sidebar docks with three independently sized panels each" data-label="Two docks" data-caption="Both docks share space with the workspace; panel assignments survive compaction.">
 </CaptureGallery>
 
@@ -15,13 +15,6 @@ The sidebar belongs to your client. It is never part of a shared session layout.
 
 Press `Ctrl+B`, then `b` to show or hide the sidebar. Press `Ctrl+B`, then `B` to show it and move
 keyboard focus into its rows. `Esc` returns focus to the pane.
-
-While the sidebar is visible, these command keys work without focusing it:
-
-| Command key | Action |
-| --- | --- |
-| `PageDown` | Next tab |
-| `PageUp` | Previous tab |
 
 Each dock displays up to three panels. Hidden or unavailable tabs keep their saved panels.
 If more than three panels have visible tabs, the third panel also displays the remaining tabs.

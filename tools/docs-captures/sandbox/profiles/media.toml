@@ -17,4 +17,5 @@ command = "clear && printf '\\n\\n\\n\\n\\n\\n%13s' '' && icat assets/logo.png 5
 id = 1
 name = "browser"
 cwd = "~/src/rozi"
-command = "TERMINAL_BROWSER_PRESENT=full terminal-browser open https://rozi.tui-lipan.dev --no-merge"
+# terminal-browser only draws off screen when it sees no display, and the desktop twins have one.
+command = "TERMINAL_BROWSER_PRESENT=full env -u WAYLAND_DISPLAY -u DISPLAY terminal-browser open https://rozi.tui-lipan.dev --no-merge"

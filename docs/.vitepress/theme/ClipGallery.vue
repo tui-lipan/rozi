@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import FrontSwitch from "./FrontSwitch.vue";
+import { installMode, switchLikely, type InstallMode } from "./installMode";
 import { stageSwap } from "./stageSwap";
 
 /**
@@ -15,8 +17,11 @@ import { stageSwap } from "./stageSwap";
  * into view. Switching rewinds the next one to its first frame and slides it in over the last one
  * (stageSwap.ts), so a tab never flashes a poster or a black frame while a new source loads.
  *
- * Every clip is a recording rozi made of itself, and the title bar says so, out of the picture's
- * way.
+ * A clip may carry its `desktop` twin: the same steps played in the rozi-desktop window. The stage
+ * then shows whichever front end the page is on (`installMode`), and the title bar holds the switch.
+ * A twin loads once the reader reaches for a switch, and takes over at the second the other one had
+ * reached, so the switch reads as the same session in another window. A clip without one is a
+ * recording rozi made of itself, and its title bar says so.
  *
  * `v-model:active` shares the selected clip's index, so a page can show its config beside the frame.
  *
@@ -28,7 +33,8 @@ import { stageSwap } from "./stageSwap";
  * the current one has played through `progress`. `tabs: false` hides the tab row, for a page that
  * draws its own.
  */
-type Clip = { src: string; poster: string; label: string; alt: string; frameless?: boolean };
+type Take = { src: string; poster: string };
+type Clip = Take & { label: string; alt: string; frameless?: boolean; desktop?: Take };
 
 const props = withDefaults(
   defineProps<{
@@ -51,19 +57,73 @@ const emit = defineEmits<{ progress: [fraction: number] }>();
 const active = defineModel<number>("active", { default: 0 });
 const current = computed(() => props.clips[active.value]);
 
+/** The front end on stage. It trails `installMode` for the moment the twin needs to be ready. */
+const shown = ref<InstallMode>("cli");
+const twinned = computed(() => props.clips.some((clip) => clip.desktop));
+
+/** Every video in the stage: each clip, then its twin. */
+const takes = computed(() =>
+  props.clips.flatMap((clip, index) => {
+    const own = { ...clip, index, front: "cli" as InstallMode };
+    return clip.desktop ? [own, { ...clip, ...clip.desktop, index, front: "app" as InstallMode }] : [own];
+  }),
+);
+type Shown = (typeof takes.value)[number];
+const frontOf = (index: number, front: InstallMode): InstallMode =>
+  props.clips[index]?.desktop ? front : "cli";
+const onStage = (take: Shown) =>
+  take.index === active.value && take.front === frontOf(take.index, shown.value);
+const alt = (clip: Shown) => (clip.front === "app" ? `In rozi-desktop: ${clip.alt}` : clip.alt);
+
 const root = ref<HTMLElement>();
-const video = ref<HTMLVideoElement>();
 const tabEls = ref<HTMLButtonElement[]>([]);
-/* One per clip, by index. Not reactive: only the handlers read it. */
-const videos: HTMLVideoElement[] = [];
+/* One per take, by source. Not reactive: only the handlers read it. */
+const videos = new Map<string, HTMLVideoElement>();
+function keep(src: string, el: unknown) {
+  if (el) videos.set(src, el as HTMLVideoElement);
+  else videos.delete(src);
+}
+function videoFor(index: number, front: InstallMode) {
+  const clip = props.clips[index];
+  if (!clip) return undefined;
+  return videos.get(frontOf(index, front) === "app" ? clip.desktop!.src : clip.src);
+}
+
 const still = ref(true);
 const inView = ref(false);
-/* Set the first time the frame is on screen; until then only the first clip loads anything. */
+/* Set the first time the frame is on screen; until then only the clip on stage loads anything. */
 const warm = ref(false);
+/* Set while the clip on stage has all it needs; the other tabs' clips wait for that, so they never
+   slow down the one being watched. */
+const fed = ref(false);
+function onReady(take: Shown) {
+  if (onStage(take)) fed.value = true;
+}
+/* Within a screen or so of view: close enough to fetch the other front end's clip. */
+const near = ref(false);
+function preload(take: Shown) {
+  const current = take.index === active.value;
+  if (onStage(take)) return take.front === "cli" || near.value ? "auto" : "none";
+  // The clip on stage, in the front end the page is on or may be about to switch to.
+  if (current) return near.value && (switchLikely.value || installMode.value === take.front) ? "auto" : "none";
+  return warm.value && fed.value && take.front === frontOf(take.index, shown.value) ? "auto" : "none";
+}
+/* The bare clip is the page's first picture, so its poster is in the prerendered page. A twin's
+   poster holds the stage if the switch outruns its download. */
+function poster(take: Shown) {
+  if (take.front === "app") {
+    return take.index === active.value && near.value && installMode.value === "app" ? take.poster : undefined;
+  }
+  return still.value || props.bare ? take.poster : undefined;
+}
+
 function playing(el: HTMLVideoElement | undefined, on: boolean) {
   if (!el) return;
   if (on) {
-    el.play().catch(() => (still.value = true));
+    el.play().catch((error: DOMException) => {
+      // A pause that lands before playback began is ours, not the browser refusing to autoplay.
+      if (error.name !== "AbortError") still.value = true;
+    });
   } else {
     el.pause();
   }
@@ -71,11 +131,8 @@ function playing(el: HTMLVideoElement | undefined, on: boolean) {
 
 function sync() {
   const on = inView.value && !still.value;
-  if (props.bare) {
-    playing(video.value, on);
-    return;
-  }
-  videos.forEach((el, index) => playing(el, on && index === active.value));
+  const current = videoFor(active.value, shown.value);
+  videos.forEach((el) => playing(el, on && el === current));
 }
 
 function select(index: number) {
@@ -97,7 +154,7 @@ function onTabKey(event: KeyboardEvent, index: number) {
 /* A recording at phone width is too small to read; full screen lets the reader
    turn the phone and see it at its own size. iOS only offers it on the video. */
 function fullscreen() {
-  const el = (props.bare ? video.value : videos[active.value]) as
+  const el = videoFor(active.value, shown.value) as
     | (HTMLVideoElement & { webkitEnterFullscreen?: () => void })
     | undefined;
   if (!el) return;
@@ -105,48 +162,115 @@ function fullscreen() {
   else el.webkitEnterFullscreen?.();
 }
 
-function onTime(index: number) {
-  const el = videos[index];
-  if (index === active.value && el?.duration) emit("progress", el.currentTime / el.duration);
+function onTime(take: Shown, event: Event) {
+  const el = event.target as HTMLVideoElement;
+  if (onStage(take) && el.duration) emit("progress", el.currentTime / el.duration);
 }
 
-function onEnded(index: number) {
-  if (props.advance && index === active.value) select(active.value + 1);
+function onEnded(take: Shown) {
+  if (props.advance && onStage(take)) select(active.value + 1);
 }
 
 /* How long the last clip keeps its place after a switch, before it is rewound. */
 const FADE_MS = 700;
+function rewindLater(el: HTMLVideoElement | undefined) {
+  setTimeout(() => {
+    if (el && el !== videoFor(active.value, shown.value)) el.currentTime = 0;
+  }, FADE_MS);
+}
 
 watch(active, (now, before) => {
   emit("progress", 0);
-  const next = videos[now];
+  const next = videoFor(now, shown.value);
+  const last = videoFor(before, shown.value);
   if (next) next.currentTime = 0;
   // Forward is the short way round, so the slideshow's wrap reads as forward.
   const count = props.clips.length;
-  if (next && !still.value) stageSwap(next, videos[before], (now - before + count) % count <= count / 2);
+  if (next && !still.value) stageSwap(next, last, (now - before + count) % count <= count / 2);
   sync();
-  setTimeout(() => {
-    const old = videos[before];
-    if (old && before !== active.value) old.currentTime = 0;
-  }, FADE_MS);
+  rewindLater(last);
+});
+
+/* A switch answers within this, ready or not: past it the click feels lost. */
+const SWITCH_MS = 250;
+/** Resolves once `el` can draw the moment it was sent to, or after `SWITCH_MS`. */
+function ready(el: HTMLVideoElement) {
+  return new Promise<void>((resolve) => {
+    const check = () => {
+      if (el.seeking || el.readyState < HTMLMediaElement.HAVE_CURRENT_DATA) return;
+      done();
+    };
+    const done = () => {
+      clearTimeout(timer);
+      ["loadeddata", "seeked"].forEach((name) => el.removeEventListener(name, check));
+      resolve();
+    };
+    const timer = setTimeout(done, SWITCH_MS);
+    ["loadeddata", "seeked"].forEach((name) => el.addEventListener(name, check));
+    check();
+  });
+}
+
+/* The page changed front end. Off screen, and where nothing plays, the twin just takes the stage.
+   On screen the old one plays on until the twin can show the same moment, then they swap. */
+async function follow(front: InstallMode) {
+  const index = active.value;
+  const next = videoFor(index, front);
+  const last = videoFor(index, shown.value);
+  if (!next || next === last) {
+    shown.value = front;
+    return;
+  }
+  // Before the twin has loaded this is where it will start.
+  if (last && !still.value) next.currentTime = Math.min(last.currentTime, (next.duration || Infinity) - 0.1);
+  if (!still.value && inView.value) {
+    next.preload = "auto";
+    await ready(next);
+    if (front !== installMode.value) return;
+    if (index !== active.value) return follow(front);
+    stageSwap(next, last, front === "app");
+  }
+  shown.value = front;
+  if (next.readyState === HTMLMediaElement.HAVE_ENOUGH_DATA) fed.value = true;
+  await nextTick();
+  // No rewind: the other front end is sent to the right moment when the reader comes back to it.
+  sync();
+}
+watch(installMode, (front) => {
+  fed.value = false;
+  follow(front);
 });
 
 let observer: IntersectionObserver | undefined;
+let approach: IntersectionObserver | undefined;
 
 onMounted(() => {
+  shown.value = installMode.value;
   still.value = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  // The hero's clip only peeks over the fold at first, and has to be moving there already.
+  const enough = props.bare ? 0.05 : 0.35;
   observer = new IntersectionObserver(
-    ([entry]) => {
-      inView.value = entry.isIntersecting;
-      if (entry.isIntersecting) warm.value = true;
+    (entries) => {
+      // A busy page delivers several at once; only the last one is still true.
+      inView.value = entries[entries.length - 1].intersectionRatio >= enough;
+      if (inView.value) warm.value = true;
       sync();
     },
-    { threshold: 0.35 },
+    { threshold: enough },
   );
-  if (root.value) observer.observe(root.value);
+  approach = new IntersectionObserver((entries) => (near.value = entries[entries.length - 1].isIntersecting), {
+    rootMargin: "1000px 0px",
+  });
+  if (root.value) {
+    observer.observe(root.value);
+    approach.observe(root.value);
+  }
 });
 
-onBeforeUnmount(() => observer?.disconnect());
+onBeforeUnmount(() => {
+  observer?.disconnect();
+  approach?.disconnect();
+});
 </script>
 
 <template>
@@ -163,17 +287,23 @@ onBeforeUnmount(() => observer?.disconnect());
       </svg>
     </button>
     <video
-      ref="video"
-      :key="current.src"
-      :src="current.src"
-      :poster="current.poster"
-      :aria-label="current.alt"
-      :controls="still"
+      v-for="take in takes"
+      :key="take.src"
+      :ref="(el) => keep(take.src, el)"
+      :class="{ active: onStage(take) }"
+      :src="take.src"
+      :poster="poster(take)"
+      :aria-label="alt(take)"
+      :aria-hidden="!onStage(take)"
+      :controls="still && onStage(take)"
+      :preload="preload(take)"
       muted
-      loop
+      :loop="!advance"
       playsinline
-      preload="metadata"
       @loadeddata="sync"
+      @canplaythrough="onReady(take)"
+      @timeupdate="onTime(take, $event)"
+      @ended="onEnded(take)"
     ></video>
   </figure>
   <figure
@@ -207,7 +337,8 @@ onBeforeUnmount(() => observer?.disconnect());
           <span :key="title" class="rz-gallery-title">{{ title }}</span>
         </Transition>
         <span class="rz-gallery-end">
-          <span class="rz-gallery-badge"><i aria-hidden="true" />recorded by rozi</span>
+          <FrontSwitch v-if="twinned" />
+          <span v-else class="rz-gallery-badge"><i aria-hidden="true" />recorded by rozi</span>
           <button
             type="button"
             class="rz-gallery-zoom"
@@ -223,24 +354,25 @@ onBeforeUnmount(() => observer?.disconnect());
       </div>
       <div class="rz-gallery-stage rz-clips-stage">
         <video
-          v-for="(clip, index) in clips"
-          :key="clip.src"
-          :ref="(el) => (videos[index] = el as HTMLVideoElement)"
-          :class="{ active: index === active, frameless: clip.frameless }"
-          :src="clip.src"
-          :poster="still ? clip.poster : undefined"
-          :aria-label="clip.alt"
-          :aria-hidden="index !== active"
-          :controls="still && index === active"
-          :preload="warm || index === active ? 'auto' : 'none'"
+          v-for="take in takes"
+          :key="take.src"
+          :ref="(el) => keep(take.src, el)"
+          :class="{ active: onStage(take), frameless: take.frameless }"
+          :src="take.src"
+          :poster="poster(take)"
+          :aria-label="alt(take)"
+          :aria-hidden="!onStage(take)"
+          :controls="still && onStage(take)"
+          :preload="preload(take)"
           width="1920"
           height="1088"
           muted
           :loop="!advance"
           playsinline
           @loadeddata="sync"
-          @timeupdate="onTime(index)"
-          @ended="onEnded(index)"
+          @canplaythrough="onReady(take)"
+          @timeupdate="onTime(take, $event)"
+          @ended="onEnded(take)"
         ></video>
       </div>
     </div>

@@ -4,101 +4,89 @@
 wide=160x45
 focus=120x34
 
-# The hero shot: an editor, Git, a system monitor, and a shell in one workspace.
-scene workspace "$wide" 5000 "wait:10"
+# Captures the landing page shows for both front ends; each also becomes desktop-<name>.
+desktop_twins=" workspace theme-tokyo-night theme-rose-pine-dawn style-merged style-tmux personalized \
+  hero agents sessions together graphics record-demo image-effects workspace-switch \
+  pane-scale pane-slide pane-portal pane-scan pane-particles "
 
-# The README and landing page demo, at a brisk pace: panes tile as they open, the layouts change, a
-# pane floats and is dragged around, goes fullscreen, each sidebar opens, a theme previews, and the
-# workspaces slide. It closes back to the lone editor it starts on, so the loop has no seam.
-others='rozi list-panes --format json | python3 -c "import json, sys; d = sorted(p[\"id\"] for p in json.load(sys.stdin)[\"data\"] if p[\"workspace\"] == 1); print(*d[1:])"'
-PROFILE=demo POSTER=5 FRAME="rozi — ~/src/rozi" GIF=assets/demo.gif clip hero "$wide" 5000 "sleep:600
-run:rozi split --focus --cwd \"\$HOME/src/rozi\" lazygit >/dev/null
-sleep:300
-run:rozi split --focus --cwd \"\$HOME/src/rozi\" yazi >/dev/null
-sleep:300
-run:rozi split --focus --cwd \"\$HOME/src/rozi\" --title log 'git --no-pager log --oneline --decorate --color=always -40; exec bash' >/dev/null
+# The hero shot: an editor, Git, a system monitor, and a shell in one workspace.
+# A program learns its pane's real size only once the clock moves, and btop needs a moment to redraw.
+fit="wait:600; sleep:1500; wait:200"
+scene workspace "$wide" 5000 "$fit"
+
+# The README and landing page demo. Programs are typed into a shell one by one and tile as they open,
+# the layout changes four times, a pane floats and is dragged around, and the workspaces slide.
+PROFILE=solo POSTER=10.3 FRAME="rozi — ~/src/rozi" GIF=assets/demo.gif clip hero "$wide" 3500 "sleep:900
+type:nvim src/layout/mod.rs
+sleep:250
+key:Enter
 sleep:1000
-key:M-m
-sleep:850
-key:M-m
+key:M-Enter
+sleep:450
+type:yazi
+sleep:200
+key:Enter
 sleep:1000
+key:M-Enter
+sleep:450
+type:lazygit
+sleep:200
+key:Enter
+sleep:1000
+key:M-Enter
+sleep:450
+type:git log --oneline -18
+sleep:200
+key:Enter
+sleep:1400
+run:rozi layout set --workspace 1 master >/dev/null
+sleep:1400
+run:rozi layout set --workspace 1 grid >/dev/null
+sleep:1400
+run:rozi layout set --workspace 1 scrollable >/dev/null
+sleep:900
+key:M-h
+sleep:900
+key:M-h
+sleep:900
+key:M-h
+sleep:1300
+run:rozi layout set --workspace 1 dwindle >/dev/null
+sleep:1300
 key:M-t
 sleep:550
-float:42,13,450
-float:118,13,500
-float:80,31,450
-sleep:350
-key:M-f
-sleep:1100
-key:M-f
+float:40,14,600
 sleep:450
+float:118,14,600
+sleep:450
+float:80,24,600
+sleep:900
 key:M-t
-sleep:800
-run:rozi run-action toggle-left-sidebar >/dev/null
-sleep:1000
-run:rozi run-action toggle-right-sidebar >/dev/null
-sleep:1500
-key:M-b
-sleep:700
-run:rozi run-action choose-theme >/dev/null
-sleep:650
-key:Up
-sleep:230
-key:Up
-sleep:230
-key:Up
-sleep:230
-key:Up
-sleep:230
-key:Up
-sleep:230
-key:Up
-sleep:230
-key:Up
-sleep:230
-key:Up
-sleep:230
-key:Up
-sleep:230
-key:Up
-sleep:230
-key:Up
-sleep:230
-key:Up
-sleep:230
-key:Up
-sleep:230
-key:Up
-sleep:800
-key:Escape
-sleep:600
+sleep:900
 key:M-2
-sleep:1100
+sleep:1000
+key:M-3
+sleep:1000
 key:M-1
-sleep:700
-run:rozi layout set --workspace 1 dwindle >/dev/null
-sleep:600
-run:for id in \$($others); do rozi pane close --target \$id >/dev/null; sleep 0.25; done
-sleep:1100" '[sidebar]
-layout = { left = { width = 34, panels = [{ weight = 1.0, tabs = ["files"] }, { weight = 1.0, tabs = ["git"] }] }, right = { width = 34, panels = [{ weight = 1.0, tabs = ["panes"] }, { weight = 1.0, tabs = ["sessions"] }] } }'
+sleep:1800"
 
 # One workspace, six themes. Programs in panes use ANSI colors, so each theme recolors them too.
 for theme in catppuccin-mocha tokyo-night gruvbox-dark nord rose-pine-dawn; do
-  scene "theme-$theme" "$wide" 5000 "wait:10" "[theme]
+  scene "theme-$theme" "$wide" 5000 "$fit" "[theme]
 name = \"$theme\""
 done
 
 # Pane chrome styles.
-scene style-merged "$wide" 5000 "wait:10" '[pane]
+scene style-merged "$wide" 5000 "$fit" '[pane]
 border_mode = "merged"
 titlebar = "integrated"
 title_style = "round"'
-scene style-minimal "$wide" 5000 "wait:10" '[pane]
+scene style-minimal "$wide" 5000 "$fit" '[pane]
 border_mode = "dividers"
 titlebar = "inset"
 padding = [0, 1]
 workbar_background = false'
-scene style-tmux "$wide" 5000 "wait:10" '[pane]
+scene style-tmux "$wide" 5000 "$fit" '[pane]
 focus_on_hover = false
 border_mode = "dividers"
 show_titles = false
@@ -106,8 +94,35 @@ workbar_gap = false
 show_workbar = true
 workbar_at_bottom = true'
 
+# The desktop window's own looks: every effect, effects on floating panes only, and the plain
+# terminal look. Two panes float: the focused one is solid, and the one behind it shows the code
+# underneath, which only the effects do.
+float_two='run:rozi pane set --target 5 --floating true --rect-fraction 0.10,0.50,0.44,0.36 >/dev/null
+run:rozi pane set --target 3 --floating true --rect-fraction 0.46,0.20,0.46,0.46 >/dev/null
+run:rozi focus 3 >/dev/null
+sleep:1500'
+PROFILE=web desktop_scene desktop-look-full "$focus" 4500 "$float_two"
+PROFILE=web desktop_scene desktop-look-floating "$focus" 4500 "$float_two" '[desktop]
+pane_effects = "floating"'
+PROFILE=web desktop_scene desktop-look-plain "$focus" 4500 "$float_two" '[desktop]
+effects = "plain"'
+
+# The switch itself, open in each look.
+find_effects='key:C-b
+type:p
+sleep:600
+type:settings
+sleep:400
+key:Enter
+sleep:700
+type:effects
+sleep:1200'
+PROFILE=api desktop_scene desktop-effects-full "$focus" 4000 "$find_effects"
+PROFILE=api desktop_scene desktop-effects-plain "$focus" 4000 "$find_effects" '[desktop]
+effects = "plain"'
+
 # The complete example from customize.md, minus its cwd and keys.
-PROFILE=web LAYOUT=master scene personalized "$wide" 5000 "wait:10" '[theme]
+PROFILE=web LAYOUT=master scene personalized "$wide" 5000 "$fit" '[theme]
 name = "gruvbox-dark"
 
 [pane]
@@ -127,7 +142,7 @@ clock_format = "%H:%M"
 
 [sidebar]
 startup = true
-layout = { right = { width = 34, panels = [{ weight = 0.4, tabs = ["activity", "panes", "sessions"] }, { weight = 0.6, tabs = ["files", "git", "worktrees"] }] } }
+layout = { right = { width = 34, panels = [{ weight = 0.4, tabs = ["activity", "panes", "sessions"] }, { weight = 0.6, tabs = ["files", "git", "worktrees"] }] }, hidden = ["launchers", "agents", "projects"] }
 tab_style = "round"'
 
 # Layouts, from the same five panes.
@@ -148,8 +163,8 @@ PROFILE=api scene settings "$focus" 4000 "$open_settings"
 PROFILE=api scene settings-theme-preview "$focus" 4000 "$open_settings; key:enter; wait:500; type:tokyo; wait:800"
 PROFILE=api scene which-key "$focus" 4000 "key:ctrl+b; wait:800"
 PROFILE=api scene palette "$focus" 4000 "key:ctrl+b; type:p; wait:600"
-# Panes is the third tab of the default upper panel, after Activity and Agents.
-PROFILE=web scene sidebar "$wide" 4500 "key:ctrl+b; type:b; wait:600; key:ctrl+b; key:pagedown; wait:300; key:ctrl+b; key:pagedown; wait:600"
+# Panes is the third tab of the default upper panel, after Agents and Activity.
+PROFILE=web scene sidebar "$wide" 4500 "key:ctrl+b; type:b; wait:600; key:ctrl+b; key:shift+b; wait:300; key:tab; wait:300; key:tab; wait:300; key:esc; wait:600"
 # Projects is the last tab of the default lower panel: focus it, move down, and step back to it,
 # which skips Worktrees and the PR status lookup it would start.
 PROFILE=web scene sidebar-projects "$wide" 4500 "key:ctrl+b; type:b; wait:600; key:ctrl+b; key:shift+b; wait:300; key:ctrl+j; wait:200; key:shift+tab; wait:600"
@@ -283,75 +298,121 @@ sleep:2400
 run:terminal-browser shutdown >/dev/null 2>&1 || true" '[animations]
 pane_close_style = "particles"'
 
-# Coding agents across three checkouts, grouped in Activity by repository and branch. The agents
-# are sandbox/bin/fake-agent, which draws the screens the real Claude Code and Codex draw, so
-# detection reads them as it reads the real programs. One stops for approval: the Agents view lists
-# it first, Enter jumps to it, and Enter approves.
+# Coding agents across three checkouts: two real Claude Code and a real opencode, with your logins,
+# so this clip runs only when named. One Claude stops for approval: the Agents view lists it first,
+# Enter jumps to it, and Enter approves. It then asks the other Claude to check its work through
+# `rozi agents ask`, and Agent conversations shows the exchange. PACE speeds up the waits
+# and starts the clip once all three have their prompt, past any notice an agent opens with.
 agents_setup='
 r=$sandbox/home/src
-sandbox_env git -C $r/rozi worktree add -q -b feat/sidebar-docks $r/rozi-sidebar
-mkdir -p $r/shop/src/handlers
-printf "[package]\nname = \"shop\"\nversion = \"0.1.0\"\n" > $r/shop/Cargo.toml
-printf "pub fn orders() {}\n" > $r/shop/src/handlers/orders.rs
-sandbox_env git -C $r/shop init -q -b main
-sandbox_env git -C $r/shop add -A
-sandbox_env git -C $r/shop -c user.name=shop -c user.email=shop@example.invalid commit -q -m "Start the shop"
+sandbox_env git -C $r/rozi worktree add -q -b feat/agent-handoffs $r/rozi-handoffs
+git clone -q --depth 1 https://github.com/tui-lipan/tui-lipan $r/tui-lipan
 '
-PROFILE=agents POSTER=5.6 SETUP=$agents_setup clip agents "$wide" 5000 "sleep:900
-run:touch \$HOME/.agents-go
-sleep:3800
+# Accept the folder trust dialogs and close an update notice, then wait for three empty prompts.
+agents_ready='run:for i in 0 1; do for key in Down Enter; do rozi send-keys --target $(stage pane $i) $key >/dev/null; sleep 0.3; done; done
+run:rozi send-keys --target $(stage pane 2) Escape >/dev/null
+sleep:6000'
+if [[ $only == *agents\ * ]]; then
+  PROFILE=agents POSTER=4.9 SETUP=$agents_setup READY=$agents_ready \
+    PACE="start=0 prompts=0 working=1.7 blocked=4.7 approved=3 asked=2.8 delivered=2.3 answered=1.3 told=6.5" \
+    clip agents "$wide" 9000 'run:stage mark start
+sleep:800
+run:stage mark prompts
+run:rozi agents prompt --target $(stage pane 0) "Read src/layout/tiling.rs and explain in three short bullets how dwindle places a new pane. Do not edit files." >/dev/null
+sleep:300
+run:rozi agents prompt --target $(stage pane 2) "Read README.md and summarize this framework in three short bullets. Do not edit files." >/dev/null
+sleep:300
+run:rozi agents prompt --target $(stage pane 1) "Create NOTES.md with your Write tool: one line on what rozi is. Once it is saved, ask the Claude agent working in ~/src/rozi to check it, with \`rozi agents ask --wait\`, and tell me its verdict in one line." >/dev/null
+sleep:300
+run:stage mark working
+run:rozi agents wait --target $(stage pane 1) --until blocked --timeout 90s >/dev/null
+run:stage mark blocked
+sleep:1800
 key:M-a
-sleep:1300
+sleep:1100
+key:Home
+sleep:600
 key:Enter
 sleep:1100
 key:Enter
-sleep:8000" '[sidebar]
+run:stage mark approved
+run:stage request queued active answered
+run:stage mark asked
+run:stage request active answered
+sleep:1500
+run:stage mark delivered
+run:stage request answered
+run:stage mark answered
+run:rozi agents wait --target $(stage pane 1) --until quiescent --timeout 60s >/dev/null
+run:stage mark told
+sleep:1500
+run:rozi run-action agent-conversations >/dev/null
+sleep:1300
+key:Enter
+sleep:3600
+run:stage mark end' '[sidebar]
 startup = true
-layout = { left = { width = 40, panels = [{ weight = 1.0, tabs = ["activity", "agents"] }] } }'
+layout = { left = { width = 40, panels = [{ weight = 1.0, tabs = ["agents", "activity"] }] }, hidden = ["launchers", "panes", "sessions", "files", "git", "worktrees", "projects"] }'
+fi
 
 # Sessions on another machine. sandbox/bin/ssh stands in for ssh: the host `workbox` is this
 # machine under its own home in the sandbox's remote/, so rozi probes, lists, and attaches to it
-# exactly as it would over a network. Its prompt names the host. A session server starts empty, so
-# the shell is split in first: the first pane has focus when a client attaches.
-remote_setup='
-r=$sandbox/remote
-mkdir -p $r/home/src $r/config/rozi $r/state $r/cache $r/data $r/run
-chmod 700 $r/run
-cp -a $sandbox/home/src/rozi $r/home/src/rozi
-cp $sandbox/home/.bashrc $r/home/.bashrc
-cat >> $r/home/.bashrc <<'"'"'RC'"'"'
+# exactly as it would over a network. rozi knows the host only from ~/.ssh/config. The three
+# sessions look nothing alike: `live` is on screen, `backend` is on the host, and `notes` was saved
+# by a server that was then killed, so it lists as one to restore. The wait lets it autosave.
+sessions_clip_setup='
+r=$sandbox/home/src/rozi
+mkdir -p -m 700 $sandbox/home/.ssh
+printf "Host workbox\n  HostName workbox\n" > $sandbox/home/.ssh/config
+sed -i "s/^resurrect = false/resurrect = true/" $sandbox/config/rozi/config.toml
+(rozi --session notes --server >/dev/null 2>&1 &)
+sleep 2
+rozi --session notes split --cwd $r --argv yazi >/dev/null
+rozi --session notes split --cwd $r --argv nvim README.md >/dev/null
+rozi --session notes split --cwd $r "bat --style=plain --color=always --paging=never --theme=ansi docs/getting-started.md | head -60; exec bash" >/dev/null
+rozi --session notes layout set --workspace 1 columns >/dev/null
+
+m=$sandbox/remote
+mkdir -p $m/home/src $m/config/rozi $m/state $m/cache $m/data $m/run
+chmod 700 $m/run
+cp -a $r $m/home/src/api
+cp -r $sandbox/config/nvim $sandbox/config/btop $sandbox/config/lazygit $m/config/
+cp $sandbox/home/.bashrc $m/home/.bashrc
+cat >> $m/home/.bashrc <<'"'"'RC'"'"'
 PS1=$'"'"'\\[\e[32m\\]workbox\\[\e[0m\\] \\[\e[34m\\]\\w\\[\e[0m\\] \\[\e[35m\\]❯\\[\e[0m\\] '"'"'
 RC
-printf "cwd = \"~/src/rozi\"\nshell = \"bash\"\n\n[updates]\ncheck = false\n" > $r/config/rozi/config.toml
+printf "cwd = \"~/src/api\"\nshell = \"bash\"\n\n[updates]\ncheck = false\n" > $m/config/rozi/config.toml
 ssh=$sandbox/bin/ssh
-for s in api deploy; do $ssh workbox "rozi --session $s --server >/dev/null 2>&1 &"; done
+for s in backend deploy; do $ssh workbox "rozi --session $s --server >/dev/null 2>&1 &"; done
 sleep 1.5
-$ssh workbox "rozi --session api split" >/dev/null
-$ssh workbox "rozi --session api split --argv nvim src/session/remote/connect.rs" >/dev/null
-$ssh workbox "rozi --session api split \"git --no-pager log --oneline --decorate --color=always -14; exec bash\"" >/dev/null
+$ssh workbox "rozi --session backend split --argv lazygit" >/dev/null
+$ssh workbox "rozi --session backend split \"git --no-pager log --graph --oneline --decorate --color=always -16; exec bash\"" >/dev/null
+$ssh workbox "rozi --session backend layout set --workspace 1 columns" >/dev/null
 $ssh workbox "rozi --session deploy split --argv nvim Cargo.toml" >/dev/null
-sleep 0.5
+sleep 32
+for pid in $(pgrep -f -- "--session notes"); do
+  grep -qz "XDG_RUNTIME_DIR=$sandbox/run" /proc/$pid/environ && kill -9 $pid
+done
+sleep 1
 '
-SETUP=$remote_setup POSTER=8 clip remote "$wide" 5000 "sleep:800
+PROFILE=live SETUP=$sessions_clip_setup POSTER=4.3 clip sessions "$wide" 6000 "sleep:1300
 key:M-s
-sleep:1100
-key:C-r
-sleep:1000
+sleep:900
+type:workbox
+sleep:900
 key:Enter
-sleep:1800
+sleep:1500
 key:Enter
-sleep:2600
-type:git status --short
-key:Enter
-sleep:1600
+sleep:3300
 key:M-s
-sleep:2200
-key:Escape
-sleep:700" '[remote]
-install = "never"
-
-[remote.hosts.workbox]
-host = "workbox"'
+sleep:700
+key:BTab
+sleep:500
+type:notes
+sleep:800
+key:Enter
+sleep:3500" '[remote]
+install = "never"'
 
 # Two people on one session. alice attaches first and controls the layout; bob follows in his own
 # window and theme. alice opens a pane and runs a command, and both windows show it; bob moves his

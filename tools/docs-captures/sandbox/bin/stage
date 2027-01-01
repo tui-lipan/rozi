@@ -1,0 +1,38 @@
+#!/usr/bin/env python3
+"""Cues for a clip with real agents, which take as long as they take.
+
+  stage pane N            print the id of the Nth pane of the first workspace, from 0
+  stage request STATE...  wait until the first request between agents is in one of the states
+  stage mark NAME         note the moment in $HOME/.marks, for pace.py
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+
+
+def rozi(*args):
+    out = subprocess.run(["rozi", *args, "--format", "json"], capture_output=True, text=True).stdout
+    data = json.loads(out)
+    return data.get("data", data) if isinstance(data, dict) else data
+
+
+verb, args = sys.argv[1], sys.argv[2:]
+if verb == "mark":
+    with open(os.path.expanduser("~/.marks"), "a", encoding="utf-8") as file:
+        file.write(f"{args[0]} {time.time():.3f}\n")
+elif verb == "pane":
+    ids = sorted(p["id"] for p in rozi("list-panes") if p["workspace"] == 1)
+    print(ids[int(args[0])])
+elif verb == "request":
+    deadline = time.monotonic() + 45
+    while time.monotonic() < deadline:
+        found = rozi("--session", "agents", "agents", "requests")
+        found = found.get("requests", []) if isinstance(found, dict) else found
+        if found and found[0]["state"] in args:
+            sys.exit()
+        time.sleep(0.1)
+    sys.exit(f"stage: no request reached {args}")
+else:
+    sys.exit(__doc__)

@@ -8,9 +8,8 @@ layout = "dwindle"
 
 [[workspaces.panes]]
 id = 0
-name = "editor"
+name = "shell"
 cwd = "~/src/rozi"
-argv = ["nvim", "src/layout/mod.rs"]
 
 [[workspaces]]
 index = 1
@@ -28,3 +27,23 @@ id = 11
 name = "tree"
 cwd = "~/src/rozi"
 command = "eza --tree --level 2 --icons=always --color=always src | head -40"
+
+[[workspaces]]
+index = 2
+name = "notes"
+
+[[workspaces.panes]]
+id = 20
+name = "readme"
+cwd = "~/src/rozi"
+argv = ["nvim", "README.md"]
+
+[[workspaces]]
+index = 3
+name = "monitor"
+
+[[workspaces.panes]]
+id = 30
+name = "system"
+cwd = "~/src/rozi"
+argv = ["btop"]

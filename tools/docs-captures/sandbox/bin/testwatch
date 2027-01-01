@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""testwatch — a stand-in for a test watcher: suites run and pass, again and again."""
+import random
+import sys
+import time
+
+R = random.Random(9)
+SUITES = ["orders::create", "orders::cancel", "cart::totals", "users::login", "payments::refund", "search::rank",
+          "inventory::reserve", "sessions::expire"]
+G, D, B, X = "\x1b[32m", "\x1b[2m", "\x1b[1m", "\x1b[0m"
+run = 0
+while True:
+    run += 1
+    print(f"{B}\x1b[36m watching{X} {D}src/ · run {run}{X}", flush=True)
+    total = 0
+    for s in SUITES:
+        k = R.randint(9, 41)
+        total += k
+        print(f"  {G}✓{X} {s:22} {D}{k} passed{X}", flush=True)
+        time.sleep(0.22)
+    print(f"  {G}{B}{total} passed{X} {D}in {R.uniform(1.1, 2.9):.1f}s{X}\n", flush=True)
+    time.sleep(1.6)

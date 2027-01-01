@@ -2,7 +2,7 @@
 import { ref, watch } from "vue";
 import DesktopDownload from "./DesktopDownload.vue";
 import InstallTabs from "./InstallTabs.vue";
-import { installArrivals, installMode, type InstallMode } from "./installMode";
+import { installArrivals, installMode, switchLikely, type InstallMode } from "./installMode";
 
 /**
  * The hero's install box, for either front end. One frame: a header with the
@@ -14,7 +14,7 @@ import { installArrivals, installMode, type InstallMode } from "./installMode";
  */
 const MODES: { id: InstallMode; label: string; hint: string }[] = [
   { id: "cli", label: "Terminal", hint: "rozi" },
-  { id: "app", label: "Desktop app", hint: "rozi-desktop" },
+  { id: "app", label: "Desktop app", hint: "rozi-desktop + rozi" },
 ];
 
 const flashing = ref(false);
@@ -33,7 +33,13 @@ watch(installArrivals, () => {
     :data-mode="installMode"
     @animationend.self="flashing = false"
   >
-    <div class="lp-get-modes" role="tablist" aria-label="What to install">
+    <div
+      class="lp-get-modes"
+      role="tablist"
+      aria-label="What to install"
+      @pointerenter="switchLikely = true"
+      @focusin="switchLikely = true"
+    >
       <span class="lp-get-thumb" aria-hidden="true"></span>
       <button
         v-for="mode in MODES"

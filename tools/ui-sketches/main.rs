@@ -320,6 +320,10 @@ fn dialogs() {
         selected: None,
         reveal: None,
         pending_delete: None,
+        target: None,
+        cwd: None,
+        project_query: None,
+        projects: Vec::new(),
         worktree: None,
     });
     launcher.render();

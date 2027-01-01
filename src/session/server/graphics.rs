@@ -384,6 +384,9 @@ impl SessionServer {
         owner: Option<ClientId>,
         presented: u64,
     ) -> usize {
+        if client.shares_filesystem {
+            return 0;
+        }
         let Some(pane) = self.pane(owner, id) else {
             return 0;
         };
@@ -395,7 +398,7 @@ impl SessionServer {
         let answering = client.presented_at.get(&key).is_some_and(|acknowledged| {
             client.outbox_bytes > 0 || acknowledged.elapsed() < ACKNOWLEDGEMENT_STALL
         });
-        if client.shares_filesystem || !answering {
+        if !answering {
             return 0;
         }
         usize::try_from(pane.unacknowledged_bytes(presented)).unwrap_or(usize::MAX)
@@ -403,58 +406,37 @@ impl SessionServer {
 
     pub(super) fn update_graphics_pacing(&mut self) {
         let now = Instant::now();
-        let presenters: HashMap<_, _> = self
-            .panes
-            .iter()
-            .map(|(&id, pane)| {
-                (
-                    id,
-                    self.graphics_presenter(id, pane.generation, None)
-                        .or_else(|| self.recording_presenter(id, pane.generation)),
-                )
-            })
-            .collect();
-        let local_presenters: HashMap<_, _> = self
-            .local_panes
-            .iter()
-            .map(|(&(owner, id), pane)| {
-                (
-                    (owner, id),
-                    self.graphics_presenter(id, pane.generation, Some(owner)),
-                )
-            })
-            .collect();
-        let backlogs: HashMap<_, _> = presenters
-            .iter()
-            .map(|(&id, presenter)| (id, self.transport_backlog(id, None, *presenter)))
-            .collect();
-        let local_backlogs: HashMap<_, _> = local_presenters
-            .iter()
-            .map(|(&(owner, id), presenter)| {
-                (
-                    (owner, id),
-                    self.transport_backlog(id, Some(owner), *presenter),
-                )
-            })
-            .collect();
-        for (&id, pane) in &mut self.panes {
-            if let Some(pty) = &pane.pty {
-                pane.graphics_pacer
-                    .observe_backlog(backlogs.get(&id).copied().unwrap_or(0));
-                let policy = pane
-                    .graphics_pacer
-                    .policy(now, presenters.get(&id).copied().flatten());
-                pty.apply_policy(policy);
+        // Local viewers have no unacknowledged network bytes beyond their outboxes.
+        // Below the hold threshold only an existing hold or stream needs a presenter.
+        let uncongested = self.clients.iter().all(|client| {
+            client.shares_filesystem
+                && client.outbox_bytes <= super::graphics_pacer::TRANSPORT_HOLD_BACKLOG
+        });
+        let mut updates = Vec::new();
+        let panes = self.panes.iter().map(|(&id, pane)| (None, id, pane)).chain(
+            self.local_panes
+                .iter()
+                .map(|(&(owner, id), pane)| (Some(owner), id, pane)),
+        );
+        for (owner, id, pane) in panes {
+            let Some(pty) = &pane.pty else { continue };
+            if uncongested && !pane.graphics_pacer.needs_pacing() {
+                pty.apply_policy(super::graphics_pacer::ReadPolicy::Open);
+                continue;
             }
+            let mut presenter = self.graphics_presenter(id, pane.generation, owner);
+            if owner.is_none() && presenter.is_none() {
+                presenter = self.recording_presenter(id, pane.generation);
+            }
+            let backlog = self.transport_backlog(id, owner, presenter);
+            updates.push((owner, id, presenter, backlog));
         }
-        for (&key, pane) in &mut self.local_panes {
-            if let Some(pty) = &pane.pty {
-                pane.graphics_pacer
-                    .observe_backlog(local_backlogs.get(&key).copied().unwrap_or(0));
-                let policy = pane
-                    .graphics_pacer
-                    .policy(now, local_presenters.get(&key).copied().flatten());
-                pty.apply_policy(policy);
+        for (owner, id, presenter, backlog) in updates {
+            if let Some(pane) = self.pane_mut(owner, id)
+                && let Some(pty) = &pane.pty
+            {
+                pane.graphics_pacer.observe_backlog(backlog);
+                pty.apply_policy(pane.graphics_pacer.policy(now, presenter));
             }
         }
     }

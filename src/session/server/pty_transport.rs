@@ -17,6 +17,7 @@ const FRAME_LIMIT: usize = 16 * 1024 * 1024;
 
 pub struct ServerPty {
     backend: Backend,
+    policy: Mutex<ReadPolicy>,
     output: Arc<Output>,
 }
 
@@ -87,6 +88,7 @@ impl ServerPty {
         let route = Arc::clone(&output);
         let pty = TerminalPty::spawn(config, move |event| route.send(event))?;
         Ok(Self {
+            policy: Mutex::new(ReadPolicy::Open),
             backend: Backend::Direct(pty),
             output,
         })
@@ -162,24 +164,27 @@ impl ServerPty {
     }
 
     pub(super) fn apply_policy(&self, policy: ReadPolicy) {
+        if policy == ReadPolicy::Unchanged {
+            return;
+        }
+        // Only a new credit needs to repeat. Reapplying an unchanged hold wakes the
+        // blocked PTY reader on every server tick, even for activity in another pane.
+        let mut last = self.policy.lock().unwrap();
+        if *last == policy
+            && !matches!(
+                policy,
+                ReadPolicy::Credit {
+                    available: true,
+                    ..
+                }
+            )
+        {
+            return;
+        }
         match &self.backend {
             Backend::Direct(pty) => graphics_pacer::apply_policy(&pty.read_gate(), policy),
             Backend::Relay(remote) => {
-                let mut last = remote.policy.lock().unwrap();
-                // Do not turn the ordinary open policy on every server tick into traffic.
-                if policy == ReadPolicy::Unchanged
-                    || (*last == policy
-                        && !matches!(
-                            policy,
-                            ReadPolicy::Credit {
-                                available: true,
-                                ..
-                            }
-                        ))
-                {
-                    return;
-                }
-                let result = match policy {
+                let sent = match policy {
                     ReadPolicy::Open => remote.send(OPEN, &[]),
                     ReadPolicy::Credit { bytes, available } => remote.send(
                         CREDIT,
@@ -191,11 +196,12 @@ impl ServerPty {
                     ),
                     ReadPolicy::Unchanged => unreachable!(),
                 };
-                if result.is_ok() {
-                    *last = policy;
+                if sent.is_err() {
+                    return;
                 }
             }
         }
+        *last = policy;
     }
 }
 
@@ -212,6 +218,7 @@ impl PtyProcess for ServerPty {
 impl From<TerminalPty> for ServerPty {
     fn from(pty: TerminalPty) -> Self {
         Self {
+            policy: Mutex::new(ReadPolicy::Open),
             backend: Backend::Direct(pty),
             output: Arc::default(),
         }
@@ -263,7 +270,6 @@ struct Remote {
     commands: Arc<ByteQueue<Vec<u8>>>,
     pid: Option<u32>,
     sample: Arc<Mutex<Sample>>,
-    policy: Mutex<ReadPolicy>,
 }
 
 impl Remote {
@@ -343,7 +349,6 @@ impl RelayOffer {
             commands,
             pid: self.pid,
             sample,
-            policy: Mutex::new(ReadPolicy::Open),
         };
         thread::Builder::new()
             .name("move-input".into())
@@ -371,6 +376,7 @@ impl RelayOffer {
         remote.socket.get_mut().unwrap().write_all(&[1])?;
         let _ = start.send(());
         Ok(ServerPty {
+            policy: Mutex::new(ReadPolicy::Open),
             backend: Backend::Relay(remote),
             output,
         })

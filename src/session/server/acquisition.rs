@@ -12,14 +12,14 @@ static RETAINED_FILES: AtomicUsize = AtomicUsize::new(0);
 struct Obligation {
     scope: PresentationKey,
     sequence: u64,
-    output: Option<Arc<EncodedOutput>>,
+    media: Vec<tui_lipan::TerminalOutputMedia>,
     bytes: usize,
     files: usize,
 }
 impl Drop for Obligation {
     fn drop(&mut self) {
         // Release accounting only after this obligation's owning handles are released.
-        drop(self.output.take());
+        self.media.clear();
         RETAINED_BYTES.fetch_sub(self.bytes, Ordering::AcqRel);
         RETAINED_FILES.fetch_sub(self.files, Ordering::AcqRel);
     }
@@ -34,7 +34,7 @@ pub(super) struct Acquisitions {
     files: usize,
 }
 impl Acquisitions {
-    fn issue(&mut self, output: Arc<EncodedOutput>) -> Option<u64> {
+    fn issue(&mut self, output: &mut Arc<EncodedOutput>) -> Option<u64> {
         let scope = output.scope?;
         let bytes = output
             .media
@@ -74,7 +74,7 @@ impl Acquisitions {
         self.pending.push_back(Obligation {
             scope,
             sequence: next,
-            output: Some(output),
+            media: std::mem::take(&mut Arc::make_mut(output).media),
             bytes,
             files,
         });
@@ -168,7 +168,7 @@ pub(super) fn encode_output(
 
 impl ClientConn {
     pub(super) fn prepare_acquisition(&mut self) -> bool {
-        let Some(front) = self.outbox.front() else {
+        let Some(front) = self.outbox.front_mut() else {
             return true;
         };
         if front.bytes.media.is_empty() {
@@ -177,15 +177,12 @@ impl ClientConn {
         if !self.shares_filesystem {
             return false;
         }
-        let Some(sequence) = self.acquisitions.issue(Arc::clone(&front.bytes)) else {
+        let Some(sequence) = self.acquisitions.issue(&mut front.bytes) else {
             return false;
         };
-        let front = self.outbox.front_mut().expect("front exists");
         let output = Arc::make_mut(&mut front.bytes);
         let start = protocol::PANE_OUTPUT_ACQUISITION_OFFSET;
         output.bytes[start..start + size_of::<u64>()].copy_from_slice(&sequence.to_be_bytes());
-        // Obligation owns the resource handles; the serialized front no longer needs duplicates.
-        output.media.clear();
         true
     }
 
@@ -317,11 +314,11 @@ mod tests {
 
     #[test]
     fn acquisition_watermark_owns_files_until_ack_and_bounded_retirement() {
-        let output = test_output();
+        let mut output = test_output();
         let path = output.media[0].file.path().to_owned();
         let mut acquisitions = Acquisitions::default();
-        assert_eq!(acquisitions.issue(Arc::clone(&output)), Some(1));
-        assert_eq!(acquisitions.issue(output), Some(2));
+        assert_eq!(acquisitions.issue(&mut Arc::clone(&output)), Some(1));
+        assert_eq!(acquisitions.issue(&mut output), Some(2));
         assert!(path.exists());
         assert!(!acquisitions.reap_one());
         assert!(!acquisitions.acknowledge(&[ack(3)]));
@@ -333,7 +330,7 @@ mod tests {
         assert!(acquisitions.reap_one());
         assert!(!path.exists());
         assert_eq!(
-            acquisitions.issue(test_output()),
+            acquisitions.issue(&mut test_output()),
             Some(3),
             "replay must not restart a generation counter"
         );
@@ -341,14 +338,19 @@ mod tests {
 
     #[test]
     fn stopped_connection_hits_file_bound_while_another_can_acquire() {
-        let output = test_output();
+        let mut output = test_output();
         let mut stopped = Acquisitions::default();
         for sequence in 1..=CONNECTION_FILES as u64 {
-            assert_eq!(stopped.issue(Arc::clone(&output)), Some(sequence));
+            assert_eq!(stopped.issue(&mut Arc::clone(&output)), Some(sequence));
         }
-        assert_eq!(stopped.issue(Arc::clone(&output)), None);
+        assert_eq!(stopped.issue(&mut output), None);
+        assert_eq!(
+            output.media.len(),
+            1,
+            "failed acquisition keeps the handles"
+        );
         let mut healthy = Acquisitions::default();
-        assert_eq!(healthy.issue(output), Some(1));
+        assert_eq!(healthy.issue(&mut output), Some(1));
         assert!(healthy.acknowledge(&[ack(1)]));
         assert!(healthy.reap_one());
         assert_eq!(stopped.pending.len(), CONNECTION_FILES);
@@ -358,7 +360,7 @@ mod tests {
     fn acknowledgements_are_scoped_to_connection_namespace_and_generation() {
         let mut first = Acquisitions::default();
         let mut second = Acquisitions::default();
-        first.issue(test_output()).unwrap();
+        first.issue(&mut test_output()).unwrap();
         assert!(!second.acknowledge(&[ack(1)]));
         assert!(!first.acknowledge(&[protocol::AcquisitionAck {
             generation: 3,
@@ -426,7 +428,10 @@ mod queue_tests {
         let client = server.client_mut(id).unwrap();
         assert!(client.acquisitions.issued.is_empty());
         assert_eq!(client.outbox.len(), 1);
+        let buffer = client.outbox[0].bytes.bytes.as_ptr();
         assert!(client.prepare_acquisition());
+        assert_eq!(client.outbox[0].bytes.bytes.as_ptr(), buffer);
+        assert!(client.outbox[0].bytes.media.is_empty());
         assert_eq!(client.acquisitions.pending.len(), 1);
         assert_eq!(client.acquisitions.pending[0].sequence, 1);
         server.remove_client(id);

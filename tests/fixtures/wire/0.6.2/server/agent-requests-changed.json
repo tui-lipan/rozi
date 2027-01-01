@@ -1,0 +1,62 @@
+{
+  "requests": [
+    {
+      "created_at_unix_ms": 1794675450372,
+      "from": {
+        "incarnation": 1,
+        "pane": {
+          "generation": 2,
+          "pane_id": 2,
+          "session_instance": "51a198212655ff1cf65c80f51fa51c49"
+        }
+      },
+      "from_label": "Claude Code",
+      "id": "rq_b2c390b40a3b161f",
+      "root": "rq_b2c390b40a3b161f",
+      "state": "active",
+      "to": {
+        "incarnation": 1,
+        "pane": {
+          "generation": 3,
+          "pane_id": 3,
+          "session_instance": "51a198212655ff1cf65c80f51fa51c49"
+        }
+      },
+      "to_label": "Codex",
+      "updated_at_unix_ms": 1794675452372
+    },
+    {
+      "created_at_unix_ms": 1794675451372,
+      "delivered_at_unix_ms": 1794675452372,
+      "from_address": {
+        "agent": {
+          "incarnation": 1,
+          "pane": {
+            "generation": 2,
+            "pane_id": 7,
+            "session_instance": "a2b9c4d5e6f708192a3b4c5d6e7f8091"
+          }
+        },
+        "handle": "codex-1",
+        "session": "t3"
+      },
+      "from_label": "Codex (7 · t3)",
+      "id": "rq_c4d5e6",
+      "no_reply": true,
+      "root": "rq_c4d5e6",
+      "state": "delivered",
+      "to": {
+        "incarnation": 1,
+        "pane": {
+          "generation": 3,
+          "pane_id": 3,
+          "session_instance": "51a198212655ff1cf65c80f51fa51c49"
+        }
+      },
+      "to_label": "Codex",
+      "updated_at_unix_ms": 1794675452372
+    }
+  ],
+  "server_now_unix_ms": 1794675453372,
+  "type": "agent-requests-changed"
+}

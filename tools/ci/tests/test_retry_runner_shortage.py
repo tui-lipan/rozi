@@ -56,6 +56,24 @@ class DecideTests(unittest.TestCase):
                 rerun, reason = decide([producer, consumer], {1: [STARVED], 2: errors}, 1, 5)
                 self.assertFalse(rerun, reason)
 
+    def test_mac_installer_requires_the_exact_missing_input_and_starved_producer(self):
+        arm, intel = "aarch64-apple-darwin", "x86_64-apple-darwin"
+        for target, other in ((arm, intel), (intel, arm)):
+            for prefix, producer in (("archive", "package"), ("native-window", "build desktop")):
+                with self.subTest(target=target, prefix=prefix):
+                    artifact = f"{prefix}-{target}"
+                    installer = job(2, "package desktop installers macOS", "failure")
+                    installer["steps"].append(
+                        {"name": f"Download {artifact}", "conclusion": "failure"}
+                    )
+                    missing = f"Unable to download artifact(s): Artifact not found for name: {artifact}"
+                    errors = {1: [STARVED], 2: [missing]}
+                    jobs = [job(1, f"{producer} {target}", "cancelled"), installer]
+                    self.assertTrue(decide(jobs, errors, 1, 5)[0])
+                    self.assertFalse(decide(jobs, {1: [STARVED], 2: [missing + "-other"]}, 1, 5)[0])
+                    jobs[0]["name"] = f"{producer} {other}"
+                    self.assertFalse(decide(jobs, errors, 1, 5)[0])
+
     def test_leaves_real_failures_and_superseded_runs_alone(self):
         for other in (
             job(3, "windows-latest", "failure"),

@@ -6,7 +6,7 @@ when a release fails. Installation and update behavior for users is in
 [Installation](../docs/installation.md). When this page and `.github/workflows/release.yml` disagree, the
 workflow is the source of truth.
 
-See [release timing](release-timing.md) for the 0.6.1 investigation and how to measure the next release.
+See [release timing](release-timing.md) for the 0.6.1 and 0.6.2 measurements and how to repeat them.
 
 ## Prerequisites
 
@@ -191,6 +191,8 @@ stable release before the signing workflow completes.
 5. **Packaging.** CLI and desktop builds start together. The Windows CLI build compiles both
    launchers in the same Cargo invocation. Installer jobs download the matching archives and
    binaries from this run only, check both versions, then package and test the installers.
+   One Apple Silicon runner packages the ARM64 and Intel disk images in sequence. Each uses
+   its own payload, signing keychain and output files. Windows packaging runs in parallel.
    Release archives build for Linux x86-64 and ARM64, macOS x86-64 and ARM64, and
    Windows x86-64. Linux payloads build in pinned manylinux 2.28 containers, and the workflow rejects
    binaries whose ELF version requirements exceed `GLIBC_2.28`; macOS payloads must target macOS

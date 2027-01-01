@@ -314,10 +314,9 @@ fn a_detached_session_captures_its_screen_as_ansi_png_and_spans() {
         },
     );
     let pane = spawned["id"].as_u64().expect("spawn reported a pane id") as u32;
-    capture_until(&session, pane, |text| {
-        text.lines().any(|line| line.trim() == "styled-marker")
-    });
-
+    // Let the server wait for the marker and use the harness's I/O budget for the
+    // whole reply. The first PNG can include system font discovery on a busy runner.
+    let timeout_ms = u64::try_from(io_timeout().as_millis()).unwrap();
     let capture = |render| {
         expect_ok(
             &session,
@@ -326,11 +325,18 @@ fn a_detached_session_captures_its_screen_as_ansi_png_and_spans() {
                 scrollback: None,
                 render,
                 scale: None,
-                wait: None,
+                wait: pane_wait(Some("styled-marker"), None, timeout_ms),
                 image_pixels: false,
             },
         )
     };
+    let plain = capture(CaptureRender::Text);
+    let text = plain["text"].as_str().expect("plain capture carries text");
+    assert!(
+        text.lines().any(|line| line.trim() == "styled-marker"),
+        "{text:?}"
+    );
+
     let ansi = capture(CaptureRender::Ansi);
     assert_eq!(ansi["render"], serde_json::json!("ansi"));
     let text = ansi["text"].as_str().expect("ansi capture carries text");

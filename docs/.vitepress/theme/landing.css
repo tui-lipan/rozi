@@ -354,6 +354,14 @@
 .lp-more:hover {
     text-decoration: underline;
 }
+button.lp-more {
+    padding: 0;
+    font-family: inherit;
+    line-height: inherit;
+    background: none;
+    border: 0;
+    cursor: pointer;
+}
 
 /* ── Hero ────────────────────────────────────────────────────────────── */
 
@@ -382,6 +390,13 @@
     line-height: 1.7;
     color: var(--vp-c-text-3);
     text-align: center;
+}
+.lp-proof p {
+    margin: 0;
+}
+.lp-proof b {
+    font-weight: 600;
+    color: var(--vp-c-text-2);
 }
 .lp-proof i {
     display: inline-block;

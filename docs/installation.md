@@ -145,7 +145,8 @@ Cargo fetches the pinned tui-lipan revision automatically. You do not need a sep
 <DesktopDownload />
 
 Every package is also on [GitHub Releases](https://github.com/tui-lipan/rozi/releases/latest).
-The macOS and Windows installers include the matching `rozi` command.
+Each one brings the matching `rozi` command along, so you can use the app and a terminal side by
+side. [Desktop app](desktop.md) covers using the window and choosing how it looks.
 
 ### Linux
 
@@ -215,9 +216,6 @@ it lists for your download.
 
 ## Build the native window
 
-`rozi-desktop` uses the same config, session servers, and control commands as `rozi`.
-The separate Arch package recipe installs the app launcher, icon and
-AppStream metadata alongside the matching `rozi` or `rozi-bin` package.
 For a source build, build both binaries into the same directory. `tui-lipan-desktop` comes from
 crates.io.
 
@@ -231,30 +229,8 @@ The desktop package is built separately. `rozi-desktop` prefers any protocol-com
 binary on `PATH` (including managed, Homebrew, cargo, or mise installs) and falls back to the
 bundled `rozi` copy beside itself.
 
-Use `rozi-desktop sessions attach NAME` to attach, or `rozi-desktop sessions new NAME` to
-start a named session. Closing the window detaches. Reattach to a named session from either
-binary. Disposable sessions still expire after their usual no-client grace period.
-
-An unqualified launch focuses the primary window by default. On Wayland, a launcher token
-allows the compositor to grant focus. Otherwise Rozi asks for attention. Pass
-`--new-window` or set `[desktop] second_instance = "new-window"` to open a separate window.
-A launch with a session target also opens a separate window. For a file manager, use
-`rozi-desktop --open %f`. It starts a new session in a selected directory or in the parent
-directory of a selected file.
-
-A shell-less launch reads your Unix login environment and uses your home directory if the
-launcher started in the filesystem root. Explicit session directories take precedence.
-
-- `theme.name = "system"` follows `theme.dark` and `theme.light` as the OS switches appearance.
-  Symbolic ANSI colors use the active theme. Terminal palette probes and UTF-8 capability checks
-  are unnecessary in the native window.
-- `rozi-desktop doctor` identifies the native window host. Use `rozi doctor` to inspect a
-  terminal.
-- `$EDITOR` for config and scrollback still opens inside a pane. Use the window manager to
-  move, resize, or close the client. To restart the native client in place, run **Restart rozi**
-  (close extra windows first when more than one window is open).
-- Pane graphics and mouse input use the desktop frontend. Clipboard writes, URLs, and
-  notifications from remote panes follow the same Rozi permissions as local panes.
+The separate Arch package recipe installs the app launcher, icon and
+AppStream metadata alongside the matching `rozi` or `rozi-bin` package.
 
 ## Update or roll back
 

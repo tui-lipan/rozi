@@ -1,0 +1,27 @@
+version = 1
+active_workspace = 0
+
+[[workspaces]]
+index = 0
+name = "api"
+layout = "master"
+focused_pane = 0
+
+[[workspaces.panes]]
+id = 0
+name = "server"
+cwd = "~/src/rozi"
+argv = ["devserver"]
+
+[[workspaces.panes]]
+id = 1
+name = "system"
+cwd = "~/src/rozi"
+# btop misses a resize that lands while it starts, and then draws past the pane.
+argv = ["sh", "-c", "sleep 1; exec btop"]
+
+[[workspaces.panes]]
+id = 2
+name = "tests"
+cwd = "~/src/rozi"
+argv = ["testwatch"]

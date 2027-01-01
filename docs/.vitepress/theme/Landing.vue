@@ -8,6 +8,7 @@ import SnipTabs from "./SnipTabs.vue";
 import HostsCompare from "./HostsCompare.vue";
 import PaneLab from "./PaneLab.vue";
 import HeroInstall from "./HeroInstall.vue";
+import { installMode, showInstall } from "./installMode";
 import DriftMarks from "./DriftMarks.vue";
 import { chargeLogo } from "./logoEgg";
 import SiteFooter from "./SiteFooter.vue";
@@ -46,6 +47,41 @@ import clipWorkspaces from "../../assets/captures/workspace-switch.mp4";
 import posterWorkspaces from "../../assets/captures/workspace-switch-poster.webp";
 import clipImages from "../../assets/captures/image-effects.mp4";
 import posterImages from "../../assets/captures/image-effects-poster.webp";
+import desktopHeroClip from "../../assets/captures/desktop-hero.mp4";
+import desktopHeroClipPoster from "../../assets/captures/desktop-hero-poster.webp";
+import desktopClipAgents from "../../assets/captures/desktop-agents.mp4";
+import desktopClipAgentsPoster from "../../assets/captures/desktop-agents-poster.webp";
+import desktopClipSessions from "../../assets/captures/desktop-sessions.mp4";
+import desktopClipSessionsPoster from "../../assets/captures/desktop-sessions-poster.webp";
+import desktopClipTogether from "../../assets/captures/desktop-together.mp4";
+import desktopClipTogetherPoster from "../../assets/captures/desktop-together-poster.webp";
+import desktopClipGraphics from "../../assets/captures/desktop-graphics.mp4";
+import desktopClipGraphicsPoster from "../../assets/captures/desktop-graphics-poster.webp";
+import desktopCaptureClip from "../../assets/captures/desktop-record-demo.mp4";
+import desktopCaptureClipPoster from "../../assets/captures/desktop-record-demo-poster.webp";
+import desktopClipParticles from "../../assets/captures/desktop-pane-particles.mp4";
+import desktopClipParticlesPoster from "../../assets/captures/desktop-pane-particles-poster.webp";
+import desktopClipPortal from "../../assets/captures/desktop-pane-portal.mp4";
+import desktopClipPortalPoster from "../../assets/captures/desktop-pane-portal-poster.webp";
+import desktopClipScan from "../../assets/captures/desktop-pane-scan.mp4";
+import desktopClipScanPoster from "../../assets/captures/desktop-pane-scan-poster.webp";
+import desktopClipSlide from "../../assets/captures/desktop-pane-slide.mp4";
+import desktopClipSlidePoster from "../../assets/captures/desktop-pane-slide-poster.webp";
+import desktopClipScale from "../../assets/captures/desktop-pane-scale.mp4";
+import desktopClipScalePoster from "../../assets/captures/desktop-pane-scale-poster.webp";
+import desktopClipWorkspaces from "../../assets/captures/desktop-workspace-switch.mp4";
+import desktopClipWorkspacesPoster from "../../assets/captures/desktop-workspace-switch-poster.webp";
+import desktopClipImages from "../../assets/captures/desktop-image-effects.mp4";
+import desktopClipImagesPoster from "../../assets/captures/desktop-image-effects-poster.webp";
+import desktopShotWorkspace from "../../assets/captures/desktop-workspace.webp";
+import desktopShotTokyoNight from "../../assets/captures/desktop-theme-tokyo-night.webp";
+import desktopShotRosePineDawn from "../../assets/captures/desktop-theme-rose-pine-dawn.webp";
+import desktopShotMerged from "../../assets/captures/desktop-style-merged.webp";
+import desktopShotTmux from "../../assets/captures/desktop-style-tmux.webp";
+import desktopShotPersonalized from "../../assets/captures/desktop-personalized.webp";
+import lookFull from "../../assets/captures/desktop-look-full.webp";
+import lookFloating from "../../assets/captures/desktop-look-floating.webp";
+import lookPlain from "../../assets/captures/desktop-look-plain.webp";
 
 // From Cargo.toml via config.ts - see NavTitleMeta.vue.
 const { theme } = useData();
@@ -78,8 +114,9 @@ const showcase = [
     clip: {
       src: clipAgents,
       poster: posterAgents,
+      desktop: { src: desktopClipAgents, poster: desktopClipAgentsPoster },
       label: "Agents",
-      alt: "Claude Code in two checkouts of rozi and opencode in tui-lipan, grouped in the Agents sidebar by repository and branch. One Claude Code stops to ask before creating a file and turns blocked; the Agents view jumps to it. Then one Claude Code sends the other a request through rozi, and the answer comes back to the first.",
+      alt: "Claude Code working in two checkouts of one repository, with opencode beside them. One Claude Code stops to ask before creating a file and turns blocked. The Agents view jumps to it and the file is allowed. It then asks the other Claude Code to check its work, and Agent conversations shows the question and the answer. Waits are sped up.",
     },
   },
   {
@@ -98,6 +135,7 @@ const showcase = [
     clip: {
       src: clipSessions,
       poster: posterSessions,
+      desktop: { src: desktopClipSessions, poster: desktopClipSessionsPoster },
       label: "Remote",
       alt: "A live session with a server log, btop, and test watchers. Typing workbox in Sessions finds the host in the SSH config, Enter connects and lists its sessions, and Enter again attaches to backend, with lazygit and a git log running on that host. Sessions then restores a local notes session: yazi, the README in an editor, and a guide.",
     },
@@ -118,6 +156,7 @@ const showcase = [
     clip: {
       src: clipTogether,
       poster: posterTogether,
+      desktop: { src: desktopClipTogether, poster: desktopClipTogetherPoster },
       label: "Together",
       frameless: true,
       alt: "Two rozi windows attached to one session named dev: alice in the rozi theme, controlling the layout, and bob in the Ayu Dark theme, following. alice opens a pane and runs git log, and the pane appears in both windows. bob moves his own focus to it and types git status, which alice sees. bob then takes layout control, the CTRL and FOLLOW labels swap, and his switch to the master layout rearranges alice's window too.",
@@ -139,6 +178,7 @@ const showcase = [
     clip: {
       src: clipGraphics,
       poster: posterGraphics,
+      desktop: { src: desktopClipGraphics, poster: desktopClipGraphicsPoster },
       label: "Graphics",
       alt: "The rozi logo as an image beside the rozi website in terminal-browser. The page scrolls, both pictures dim behind the command palette, and the browser fills the screen and renders again at the larger size.",
     },
@@ -310,6 +350,8 @@ const catalog: {
     linkText: "Customize rozi",
     names: [
       "built-in themes",
+      "native desktop app",
+      "desktop effects, or plain",
       "system theme",
       "live reload",
       "host terminal colors",
@@ -412,6 +454,7 @@ const docPages = docGroups.reduce((total, group) => total + group.items.length, 
 const THEME_SHOTS = [
   {
     src: shotWorkspace,
+    desktop: desktopShotWorkspace,
     alt: "A rozi workspace with Neovim, a Git log, lazygit, and btop in the default theme",
     label: "rozi",
     code: `[theme]
@@ -419,6 +462,7 @@ name = "rozi"`,
   },
   {
     src: shotTokyoNight,
+    desktop: desktopShotTokyoNight,
     alt: "The same workspace in the Tokyo Night theme",
     label: "Tokyo Night",
     code: `[theme]
@@ -426,6 +470,7 @@ name = "tokyo-night"`,
   },
   {
     src: shotRosePineDawn,
+    desktop: desktopShotRosePineDawn,
     alt: "The same workspace in the light Rose Pine Dawn theme",
     label: "Rose Pine Dawn",
     code: `[theme]
@@ -433,6 +478,7 @@ name = "rose-pine-dawn"`,
   },
   {
     src: shotMerged,
+    desktop: desktopShotMerged,
     alt: "Panes whose frames join into one grid, with rounded titles in the border",
     label: "Merged",
     code: `[pane]
@@ -442,6 +488,7 @@ title_style = "round"`,
   },
   {
     src: shotTmux,
+    desktop: desktopShotTmux,
     alt: "Panes separated by thin dividers with no titles, and the workbar along the bottom edge",
     label: "tmux",
     code: `[pane]
@@ -454,18 +501,49 @@ workbar_at_bottom = true`,
   },
   {
     src: shotPersonalized,
+    desktop: desktopShotPersonalized,
     alt: "Gruvbox Dark, a master layout, merged thick frames, a bottom workbar, and the sidebar on the right",
     label: "All together",
     code: `theme = { name = "gruvbox-dark" }
-sidebar = { visible = true, position = "right" }
 
 [pane]
 border_mode = "merged"
 border_style = "thick"
-workbar_at_bottom = true`,
+workbar_at_bottom = true
+
+[sidebar.layout.right]
+panels = [{ tabs = ["activity", "files"] }]`,
   },
 ];
 const themeShot = ref(0);
+
+/* "Full effects, or plain rozi": one desktop window in each look, with the lines that pick it. */
+const LOOK_SHOTS = [
+  {
+    src: lookFull,
+    alt: "rozi-desktop with every effect: rounded title bars, and code showing faintly through a floating pane without focus",
+    label: "Full",
+    code: `[desktop]
+effects = "full"         # the default
+pane_effects = "all"`,
+  },
+  {
+    src: lookFloating,
+    alt: "The same window with effects on the floating panes only; the tiled panes have square title bars",
+    label: "Floating only",
+    code: `[desktop]
+effects = "full"
+pane_effects = "floating"`,
+  },
+  {
+    src: lookPlain,
+    alt: "The same window in the plain look, drawn like rozi in a terminal: square title bars and solid floating panes",
+    label: "Plain",
+    code: `[desktop]
+effects = "plain"        # like rozi in a terminal`,
+  },
+];
+const lookShot = ref(0);
 
 /* "Motion": one clip per pane style, each opening an editor and closing it again, then images
    caught in an effect and the workspace slide. The config beside the frame follows the selected tab. */
@@ -476,6 +554,7 @@ const MOTION_CLIPS = [
   {
     src: clipParticles,
     poster: posterParticles,
+    desktop: { src: desktopClipParticles, poster: desktopClipParticlesPoster },
     label: "Particles",
     alt: "An editor pane gathers out of drifting motes, then bursts into fragments that fall away",
     code: paneStyle("particles"),
@@ -483,6 +562,7 @@ const MOTION_CLIPS = [
   {
     src: clipPortal,
     poster: posterPortal,
+    desktop: { src: desktopClipPortal, poster: desktopClipPortalPoster },
     label: "Portal",
     alt: "An editor pane opens radially from its center inside a ring of punctuation, then closes the same way",
     code: paneStyle("portal"),
@@ -490,6 +570,7 @@ const MOTION_CLIPS = [
   {
     src: clipScan,
     poster: posterScan,
+    desktop: { src: desktopClipScan, poster: desktopClipScanPoster },
     label: "Scan",
     alt: "An editor pane is drawn in along a diagonal sweep, then erased by one",
     code: paneStyle("scan"),
@@ -497,6 +578,7 @@ const MOTION_CLIPS = [
   {
     src: clipSlide,
     poster: posterSlide,
+    desktop: { src: desktopClipSlide, poster: desktopClipSlidePoster },
     label: "Slide",
     alt: "An editor pane slides in from its split edge while its neighbours make room, then slides out",
     code: paneStyle("slide"),
@@ -504,6 +586,7 @@ const MOTION_CLIPS = [
   {
     src: clipScale,
     poster: posterScale,
+    desktop: { src: desktopClipScale, poster: desktopClipScalePoster },
     label: "Scale",
     alt: "An editor pane grows from its center with a soft fade, then shrinks away",
     code: paneStyle("scale"),
@@ -511,6 +594,7 @@ const MOTION_CLIPS = [
   {
     src: clipImages,
     poster: posterImages,
+    desktop: { src: desktopClipImages, poster: desktopClipImagesPoster },
     label: "Images",
     alt: "The rozi logo as an image beside the rozi website in terminal-browser. The command palette dims both pictures, then the browser pane bursts into particles.",
     code: paneStyle("particles"),
@@ -518,6 +602,7 @@ const MOTION_CLIPS = [
   {
     src: clipWorkspaces,
     poster: posterWorkspaces,
+    desktop: { src: desktopClipWorkspaces, poster: desktopClipWorkspacesPoster },
     label: "Workspaces",
     alt: "Three workspaces slide past one another as the view moves from the first to the third and back",
     code: `[animations]
@@ -536,8 +621,9 @@ const HERO_CLIP = [
   {
     src: heroClip,
     poster: heroPoster,
+    desktop: { src: desktopHeroClip, poster: desktopHeroClipPoster },
     label: "rozi",
-    alt: "Neovim alone in rozi. Yazi, lazygit, and a git log tile beside it as each one opens. The layout changes from Master to Grid to Scrollable and back to Dwindle, a pane floats and is dragged, and the view moves to a second workspace and back.",
+    alt: "Neovim alone in rozi. Yazi, lazygit, and a git log tile beside it as each one opens. The layout changes from Master to Grid to Scrollable and back to Dwindle, a pane floats and is dragged, and the view moves through two more workspaces and back.",
   },
 ];
 
@@ -545,6 +631,7 @@ const CAPTURE_CLIP = [
   {
     src: captureClip,
     poster: capturePoster,
+    desktop: { src: desktopCaptureClip, poster: desktopCaptureClipPoster },
     label: "Recording",
     alt: "A rozi window with an editor and a shell. The command palette saves a screenshot of the editor pane. The shell shows the rozi logo as an image, then starts recording its own pane, marks the moment, and stops.",
   },
@@ -724,20 +811,27 @@ restart = "on-failure"`);
         <ClipGallery :clips="HERO_CLIP" bare />
       </div>
 
-      <!-- The hero clip's caption, and the claim every frame's badge repeats,
-           said once for the whole page. True by construction:
-           tools/docs-captures records the clips with `rozi record` and renders
-           the stills with rozi. -->
-      <p class="lp-proof">
-        <i aria-hidden="true"></i>Recorded by rozi itself, like every screenshot
-        and clip on this site.
-        <a :href="withBase('/recording')">See how →</a>
-      </p>
+      <!-- The hero clip's caption, one per front end, stacked so neither moves the page. Both are
+           true by construction: tools/docs-captures records the terminal clips with `rozi record`
+           and plays the same steps in a real rozi-desktop window for their twins. -->
+      <div class="lp-proof rz-swap">
+        <p :class="{ active: installMode === 'cli' }" :inert="installMode !== 'cli' || undefined">
+          <i aria-hidden="true"></i>Recorded by rozi itself.
+          <a :href="withBase('/recording')">See how →</a><br />
+          Pick <b>Desktop app</b> above and every clip and screenshot on this
+          page switches to it.
+        </p>
+        <p :class="{ active: installMode === 'app' }" :inert="installMode !== 'app' || undefined">
+          <i aria-hidden="true"></i>This is rozi-desktop, here and in every clip
+          and screenshot below.<br />
+          Too fancy? <a href="#desktop-look">One setting turns the effects off →</a>
+        </p>
+      </div>
 
       <section class="lp-section lp-showcase">
         <header class="lp-head">
           <h2>See it work</h2>
-          <p class="lp-head-note">Real panes, real programs</p>
+          <p class="lp-head-note">In your terminal or in the app</p>
         </header>
         <!-- The cards are the stage's tabs. The playing one fills its rule as
              the clip runs, then hands over to the next. -->
@@ -798,6 +892,60 @@ restart = "on-failure"`);
 
       <HostsCompare />
 
+      <section id="desktop-look" class="lp-section">
+        <header class="lp-head">
+          <h2>Full effects, or plain rozi</h2>
+          <p class="lp-head-note">One setting · applies at once</p>
+        </header>
+        <div class="lp-two lp-capture lp-themes">
+          <div>
+            <p class="lp-lead">
+              The desktop app rounds off title bars, puts a shadow under dialogs
+              and floating panes, and lets a floating pane you are not using show
+              a little of what is behind it.
+            </p>
+            <p class="lp-lead">
+              Like the terminal look better? Set <b>Effects</b> to
+              <b>Plain</b> in <b>Settings › Desktop</b>. That turns all of it off
+              in one go, and the app looks like rozi in a terminal again.
+            </p>
+            <p class="lp-lead">
+              The app brings the normal <code>rozi</code> command with it, so
+              installing it gives you both.
+            </p>
+            <p class="lp-links">
+              <button type="button" class="lp-more" @click="showInstall('app')">
+                Get rozi-desktop ↑
+              </button>
+              <a class="lp-more lp-more-next" :href="withBase('/desktop#choose-how-it-looks')"
+                >Desktop looks →</a
+              >
+            </p>
+            <div class="rz-swap lp-theme-code">
+              <div
+                v-for="(shot, index) in LOOK_SHOTS"
+                :key="shot.label"
+                class="lp-code"
+                :class="{ active: index === lookShot }"
+                :aria-hidden="index !== lookShot"
+              >
+                <pre><code v-html="highlightToml(shot.code)"></code></pre>
+              </div>
+            </div>
+          </div>
+          <CaptureGallery v-model:active="lookShot" title="rozi" badge="rozi-desktop">
+            <img
+              v-for="shot in LOOK_SHOTS"
+              :key="shot.src"
+              :src="shot.src"
+              :alt="shot.alt"
+              :data-label="shot.label"
+              :data-code="shot.code"
+            />
+          </CaptureGallery>
+        </div>
+      </section>
+
       <section class="lp-section">
         <header class="lp-head">
           <h2>Also built in</h2>
@@ -852,6 +1000,7 @@ restart = "on-failure"`);
               v-for="shot in THEME_SHOTS"
               :key="shot.src"
               :src="shot.src"
+              :data-desktop="shot.desktop"
               :alt="shot.alt"
               :data-label="shot.label"
               :data-code="shot.code"

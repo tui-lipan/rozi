@@ -13,6 +13,7 @@ Start with [Getting started](getting-started.md).
 | [Overview](overview.md) | What rozi does, with a link to the guide for each feature |
 | [Getting started](getting-started.md) | A guided first session: create, split, detach, and reattach |
 | [Installation](installation.md) | Installing, updating, and rolling back |
+| [Desktop app](desktop.md) | rozi in its own window, and switching between the desktop and terminal look |
 | [Core concepts](core-concepts.md) | Sessions, panes, workspaces, layouts, and profiles |
 | [Platform support](platform-support.md) | Supported operating systems and their differences |
 | [Troubleshooting](troubleshooting.md) | Common problems by symptom, with causes and fixes |

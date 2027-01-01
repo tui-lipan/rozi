@@ -32,6 +32,8 @@ See [Layouts and panes](layouts-and-panes.md) and [Keybindings](keybindings.md).
 
 ## Use a full terminal
 
+- Run rozi in the terminal you have, or as [its own desktop app](desktop.md) with the same sessions
+  and config. The app's effects turn off with one setting.
 - Run any interactive program, just as in a regular terminal.
 - Let [trusted native apps](layouts-and-panes.md#native-applications-in-rozi-desktop) in Desktop
   share controls with a screen reader or receive text and files where you drop them.

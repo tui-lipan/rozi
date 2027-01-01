@@ -11,16 +11,16 @@ focused_pane = 0
 id = 0
 name = "claude"
 cwd = "~/src/rozi"
-argv = ["claude", "explain"]
+argv = ["real-agent", "claude", "--add-dir", "..", "--permission-mode", "default", "--model", "sonnet", "--allowedTools", "Bash(rozi:*)", "Bash(cat:*)", "Read"]
 
 [[workspaces.panes]]
 id = 1
 name = "claude"
-cwd = "~/src/rozi-sidebar"
-argv = ["claude", "edit"]
+cwd = "~/src/rozi-handoffs"
+argv = ["real-agent", "claude", "--add-dir", "..", "--permission-mode", "default", "--model", "sonnet", "--allowedTools", "Bash(rozi:*)", "Bash(cat:*)", "Read"]
 
 [[workspaces.panes]]
 id = 2
-name = "codex"
-cwd = "~/src/shop"
-argv = ["codex", "tests"]
+name = "opencode"
+cwd = "~/src/tui-lipan"
+argv = ["real-agent", "opencode", "--standalone"]

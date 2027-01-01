@@ -1,0 +1,27 @@
+#!/usr/bin/env python3
+"""devserver — a stand-in for a running API server: a colored request log that never stops.
+
+Custom content for the sessions scene, so a session that keeps running is seen to keep running.
+"""
+import random
+import sys
+import time
+
+R = random.Random(4)
+ROUTES = ["/api/orders", "/api/orders/{}", "/api/cart", "/api/users/{}", "/api/search?q=tiling", "/healthz",
+          "/api/sessions", "/api/payments/{}", "/static/app.js", "/api/inventory/{}"]
+DIM, RESET, BOLD = "\x1b[2m", "\x1b[0m", "\x1b[1m"
+print(f"{BOLD}\x1b[35m  api{RESET} {DIM}v2.4.1 · listening on{RESET} http://127.0.0.1:8080  {DIM}· 8 workers{RESET}\n", flush=True)
+n = 0
+while True:
+    n += 1
+    method = R.choices(["GET", "POST", "PUT", "DELETE"], [70, 18, 8, 4])[0]
+    status = R.choices([200, 201, 204, 304, 404, 500], [62, 10, 6, 12, 8, 2])[0]
+    color = "\x1b[32m" if status < 300 else "\x1b[36m" if status < 400 else "\x1b[33m" if status < 500 else "\x1b[31m"
+    mcol = {"GET": "\x1b[34m", "POST": "\x1b[35m", "PUT": "\x1b[33m", "DELETE": "\x1b[31m"}[method]
+    path = R.choice(ROUTES).format(R.randint(100, 999))
+    ms = R.choice([3, 4, 6, 8, 11, 14, 19, 27, 42, 88])
+    stamp = time.strftime("%H:%M:%S")
+    sys.stdout.write(f"{DIM}{stamp}{RESET}  {mcol}{method:6}{RESET} {path:28} {color}{status}{RESET}  {DIM}{ms:3} ms{RESET}  {DIM}#{n}{RESET}\n")
+    sys.stdout.flush()
+    time.sleep(R.choice([0.08, 0.12, 0.18, 0.25, 0.4]))

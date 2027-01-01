@@ -8,6 +8,11 @@ import { ref } from "vue";
 export type InstallMode = "cli" | "app";
 
 export const installMode = ref<InstallMode>("cli");
+/**
+ * Set once a pointer or focus reaches anything that switches front ends, and kept. Galleries near
+ * the screen then fetch the other front end's pictures, so the click itself has nothing to wait for.
+ */
+export const switchLikely = ref(false);
 /** Bumped on every `showInstall`, so the box can flash once per arrival. */
 export const installArrivals = ref(0);
 

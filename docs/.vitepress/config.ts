@@ -304,6 +304,7 @@ export default defineConfig({
           { text: "Overview", link: "/overview" },
           { text: "Getting started", link: "/getting-started" },
           { text: "Installation", link: "/installation" },
+          { text: "Desktop app", link: "/desktop" },
           { text: "Core concepts", link: "/core-concepts" },
           { text: "Platform support", link: "/platform-support" },
           { text: "Troubleshooting", link: "/troubleshooting" },

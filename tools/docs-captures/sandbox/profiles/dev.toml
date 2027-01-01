@@ -54,7 +54,8 @@ argv = ["lazygit"]
 id = 2
 name = "system"
 cwd = "~/src/rozi"
-argv = ["btop"]
+# btop misses a resize that lands while it starts, and then draws past the pane.
+argv = ["sh", "-c", "sleep 1; exec btop"]
 
 [[workspaces.panes]]
 id = 3

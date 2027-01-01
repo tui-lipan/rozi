@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# real-agent CLAUDE|OPENCODE [ARGS...]: the installed agent with your own home, for its login. Everything
+# else in a capture lives in the sandbox; the agent works in the sandbox's checkouts.
+HOME=$(getent passwd "$(id -un)" | cut -d: -f6)
+export HOME
+unset XDG_CONFIG_HOME XDG_STATE_HOME XDG_CACHE_HOME XDG_DATA_HOME
+exec "$@"

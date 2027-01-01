@@ -102,15 +102,26 @@ cargo install rozi --locked
 Building from source requires Rust 1.96 or newer. See [Installation](docs/installation.md) for
 PATH setup, updates, rollback, and source builds.
 
-The [native window](docs/installation.md#install-the-native-window) installs with `--desktop` on
-Linux, a DMG on macOS, or an MSI on Windows.
-
 There are also [nightly builds](docs/installation.md#nightly-builds): a disposable binary of the
 newest `master` commit that passed CI, for trying a fix before it is released. They are unsigned,
 replaced every night, and no install or update path selects them.
 
 rozi adds itself to an anonymous weekly count of active installs, with no ID or personal data.
 [Usage count](docs/usage-count.md) lists exactly what is sent and how to opt out.
+
+### Desktop app
+
+Don't want a terminal around it? `rozi-desktop` is the same rozi in its own window, for Linux, macOS,
+and Windows, and it brings the normal `rozi` command with it.
+[Install it](docs/installation.md#install-the-native-window) with `--desktop` on Linux, a DMG on
+macOS, or an MSI on Windows.
+
+<p align="center">
+  <img src="docs/assets/captures/desktop-look-full.webp" alt="rozi-desktop with an editor, a Git log, and two floating panes, the back one letting the code show through" width="820">
+</p>
+
+Like the plain terminal look better? Set `effects = "plain"` under `[desktop]`, or pick it in
+**Settings → Desktop**, and [every desktop effect turns off](docs/desktop.md#choose-how-it-looks).
 
 ## First five minutes
 

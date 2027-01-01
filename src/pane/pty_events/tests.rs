@@ -1950,6 +1950,36 @@ mod finished_rows_notice {
 }
 
 #[test]
+fn only_button_transitions_request_an_immediate_pointer_response() {
+    use crate::session::client::{ClientOutbound, SessionClient};
+    crate::test_support::on_large_stack(|| {
+        crate::test_support::isolate_user_dirs();
+        let mut backend = tui_lipan::TestBackend::new(AppRoot::default());
+        let (client, outbound) = SessionClient::test_channel();
+        backend.state_mut().current_mut().session_client = Some(client);
+        let id = backend.state().focused_pane().unwrap();
+        backend.render();
+        for (kind, immediate) in [
+            (MouseKind::Moved, false),
+            (MouseKind::Down(MouseButton::Left), true),
+            (MouseKind::Drag(MouseButton::Left), false),
+            (MouseKind::Up(MouseButton::Left), true),
+            (MouseKind::ScrollDown, false),
+        ] {
+            let event = crate::test_support::forwarded_mouse(kind, vec![1]);
+            backend.dispatch(crate::Msg::PaneMouse(id, event)).unwrap();
+            assert!(
+                outbound.try_iter().any(|message| matches!(
+                    message, ClientOutbound::PaneInput { pane_id, latency_sensitive, .. }
+                        if pane_id == id && latency_sensitive == immediate
+                )),
+                "{kind:?}"
+            );
+        }
+    });
+}
+
+#[test]
 fn structured_forwarding_delivers_authoritative_payloads_without_reencoding() {
     use crate::session::client::{ClientOutbound, SessionClient};
     crate::test_support::on_large_stack(|| {

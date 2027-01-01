@@ -77,6 +77,10 @@ impl GraphicsPacer {
         self.read_in_flight = false;
     }
 
+    pub fn needs_pacing(&self) -> bool {
+        self.streaming || self.transport_held || self.transport_draining
+    }
+
     pub fn transport_held(&self) -> bool {
         self.transport_held
     }
@@ -197,11 +201,11 @@ impl GraphicsPacer {
             }
         }
         let deadline = *self.deadline.get_or_insert(now);
-        let ahead = presenter.is_some() && self.frames_ahead() >= PRESENTATION_WINDOW;
-        let due = now >= deadline && !ahead;
         if self.read_in_flight {
             return ReadPolicy::Unchanged;
         }
+        let due =
+            now >= deadline && (presenter.is_none() || self.frames_ahead() < PRESENTATION_WINDOW);
         let available = due || self.continuation;
         if available {
             self.read_in_flight = true;
@@ -220,6 +224,12 @@ impl GraphicsPacer {
     }
 
     pub fn frames_ahead(&self) -> usize {
+        let Some((_, first)) = self.pending.front() else {
+            return 0;
+        };
+        if self.pending.iter().all(|(_, source)| source == first) {
+            return self.pending.len();
+        }
         let mut counts = HashMap::new();
         self.pending
             .iter()
@@ -271,7 +281,9 @@ mod tests {
         pacer.observe(now, 1, OutputClass::Ordered, false);
         assert_eq!(pacer.policy(now, None), ReadPolicy::Open);
 
+        assert!(!pacer.needs_pacing());
         pacer.observe_backlog(TRANSPORT_HOLD_BACKLOG + 1);
+        assert!(pacer.needs_pacing());
         let held = ReadPolicy::Credit {
             bytes: TRANSPORT_HOLD_BYTES,
             available: false,
@@ -286,6 +298,7 @@ mod tests {
         assert_eq!(pacer.policy(now, None), held);
 
         pacer.observe_backlog(TRANSPORT_RESUME_BACKLOG);
+        assert!(pacer.needs_pacing());
         assert_eq!(
             pacer.policy(now, None),
             ReadPolicy::Credit {
@@ -296,6 +309,7 @@ mod tests {
         );
         assert_eq!(pacer.policy(now, None), ReadPolicy::Unchanged);
         pacer.read_completed(false);
+        assert!(!pacer.needs_pacing());
         assert_eq!(pacer.policy(now, None), ReadPolicy::Open);
     }
 

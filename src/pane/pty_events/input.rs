@@ -613,9 +613,11 @@ fn paste_pane_bytes_inner(
     }
 }
 
-fn send_pointer(client: &SessionClient, pane: &Pane, local: bool, bytes: Vec<u8>) {
+fn send_pointer(client: &SessionClient, pane: &Pane, local: bool, bytes: Vec<u8>, button: bool) {
     if let Some(link) = &pane.linked {
-        client.send_linked_input(link.pane_id, link.generation, link.launch, bytes, false);
+        client.send_linked_input(link.pane_id, link.generation, link.launch, bytes, button);
+    } else if button {
+        client.send_input(pane.id, pane.pty_generation, local, bytes);
     } else {
         client.send_continuous_input(pane.id, pane.pty_generation, local, bytes);
     }
@@ -680,8 +682,11 @@ pub(crate) fn handle_pane_mouse(
         if let Some(client) = client {
             // Motion is sampled at the active client frame cadence; state changes always go. See
             // `pty_events::pointer_flow`.
+            // Let the server read a click response immediately, just as for keys. Motion and
+            // wheel streams must leave graphics pacing in place.
+            let button = matches!(event.kind, MouseKind::Down(_) | MouseKind::Up(_));
             if let Some(bytes) = pane.terminal.pointer_flow.admit(event, interval) {
-                send_pointer(&client, pane, local, bytes);
+                send_pointer(&client, pane, local, bytes, button);
             } else {
                 hold = pane.terminal.pointer_flow.arm(interval);
             }
@@ -722,7 +727,7 @@ pub(crate) fn pointer_flow_tick(ctx: &mut Context<AppRoot>, id: PaneId) -> Updat
         match pane.terminal.pointer_flow.paced(interval) {
             Paced::Send(bytes) => {
                 if let Some(client) = client {
-                    send_pointer(&client, pane, local, bytes);
+                    send_pointer(&client, pane, local, bytes, false);
                 }
             }
             Paced::Retry(after) => retry = Some(after),

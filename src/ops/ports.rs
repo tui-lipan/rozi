@@ -2794,7 +2794,7 @@ mod tests {
             let _no_ssh = crate::session::remote::forward::suspend_worker_spawn_for_test();
             let probe = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
             let free_port = probe.local_addr().unwrap().port();
-            drop(probe);
+            // Reserve both ports together so the occupied listener cannot reuse the Auto port.
             let occupied = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
             let occupied_port = occupied.local_addr().unwrap().port();
 
@@ -2848,6 +2848,7 @@ mod tests {
             form.local_port.set_text(free_port.to_string());
             // A concurrent PTY fork can hold the dropped probe until exec; the Exact request
             // needs the port free.
+            drop(probe);
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
             while let Err(error) = crate::session::remote::forward::exact_local_port(free_port) {
                 assert!(

@@ -36,6 +36,11 @@
 //!
 //! # Blocking model
 //!
+//! Windows serializes synchronous I/O on one file object, even across duplicated handles.
+//! A picker waiting for a reply could therefore block its own preview write. Both pipe ends
+//! use overlapped I/O, with a separate completion event per clone. Each call waits for its
+//! own operation, so a concurrent reader and writer can progress independently.
+//!
 //! Callers (`session/server`, `control.rs`) drive these connections with non-blocking reads/writes
 //! and `WouldBlock`-based backpressure, plus occasional read/write *timeouts* on handshake paths.
 //! Both map onto `PIPE_NOWAIT` plus polling here. The one subtlety worth stating outright: in
@@ -54,27 +59,29 @@
 //! `cargo check --target x86_64-pc-windows-gnu` and is written against documented API contracts.
 
 use std::io::{self, Read, Write};
+use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
-    CloseHandle, DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND,
-    ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING,
+    ERROR_BROKEN_PIPE, ERROR_FILE_NOT_FOUND, ERROR_IO_PENDING, ERROR_NO_DATA,
+    ERROR_OPERATION_ABORTED, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING,
     ERROR_PIPE_NOT_CONNECTED, GENERIC_READ, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE,
 };
 use windows_sys::Win32::Storage::FileSystem::{
-    CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, OPEN_EXISTING, PIPE_ACCESS_DUPLEX, ReadFile,
-    WriteFile,
+    CreateFileW, FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAG_OVERLAPPED, OPEN_EXISTING,
+    PIPE_ACCESS_DUPLEX, ReadFile, WriteFile,
 };
+use windows_sys::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
 use windows_sys::Win32::System::Pipes::{
     ConnectNamedPipe, CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientProcessId,
     GetNamedPipeServerProcessId, PIPE_NOWAIT, PIPE_READMODE_BYTE, PIPE_REJECT_REMOTE_CLIENTS,
     PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT, PeekNamedPipe, SetNamedPipeHandleState,
     WaitNamedPipeW,
 };
-use windows_sys::Win32::System::Threading::GetCurrentProcess;
+use windows_sys::Win32::System::Threading::CreateEventW;
 
 use crate::platform::fs_security;
 
@@ -167,13 +174,12 @@ impl IpcEndpoint {
         if self.path.exists() && !self.is_live() {
             let _ = std::fs::remove_file(&self.path);
         }
-        let instance = PipeInstance::create(self, true)?;
+        let instance = LocalConnection::create(self, true)?;
         self.publish_registry_entry()?;
         Ok(BoundEndpoint {
             listener: IpcListener {
                 endpoint: self.clone(),
-                pending: std::cell::Cell::new(instance.into_raw()),
-                nonblocking: std::cell::Cell::new(false),
+                pending: std::cell::RefCell::new(instance),
             },
             endpoint: self.clone(),
         })
@@ -203,14 +209,14 @@ impl IpcEndpoint {
                     0,
                     std::ptr::null(),
                     OPEN_EXISTING,
-                    0,
+                    FILE_FLAG_OVERLAPPED,
                     std::ptr::null_mut(),
                 )
             };
             if handle != INVALID_HANDLE_VALUE {
-                return Ok(IpcConnection::Local(LocalConnection::owning(
-                    handle, false, None,
-                )));
+                // SAFETY: CreateFileW returned a fresh, valid handle.
+                let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+                return LocalConnection::owning(handle, false).map(IpcConnection::Local);
             }
             let err = io::Error::last_os_error();
             // Every instance is momentarily busy between one client connecting and the listener
@@ -259,10 +265,7 @@ impl IpcEndpoint {
     }
 }
 
-/// One pipe instance, owned until it is either handed to a connected client or dropped.
-struct PipeInstance(OwnedHandle);
-
-impl PipeInstance {
+impl LocalConnection {
     /// `first` passes `FILE_FLAG_FIRST_PIPE_INSTANCE`, which fails if the name already exists.
     /// Only the very first instance may pass it (by definition), and it must: without it, a process
     /// that squatted the name earlier would keep serving clients that believe they reached us.
@@ -270,7 +273,7 @@ impl PipeInstance {
         let descriptor = fs_security::private_security_descriptor()?;
         let attributes = descriptor.attributes();
         let name = endpoint.wide_pipe_name();
-        let mut open_mode = PIPE_ACCESS_DUPLEX;
+        let mut open_mode = PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED;
         if first {
             open_mode |= FILE_FLAG_FIRST_PIPE_INSTANCE;
         }
@@ -289,13 +292,9 @@ impl PipeInstance {
         if handle == INVALID_HANDLE_VALUE {
             return Err(io::Error::last_os_error());
         }
-        Ok(Self(OwnedHandle(handle)))
-    }
-
-    fn into_raw(self) -> HANDLE {
-        let handle = self.0.0;
-        std::mem::forget(self.0);
-        handle
+        // SAFETY: CreateNamedPipeW returned a fresh, valid handle.
+        let handle = unsafe { OwnedHandle::from_raw_handle(handle) };
+        Self::owning(handle, true)
     }
 }
 
@@ -328,33 +327,28 @@ impl BoundEndpoint {
 /// the pipe name is never momentarily instance-less (which a client would see as `ERROR_PIPE_BUSY`).
 pub struct IpcListener {
     endpoint: IpcEndpoint,
-    pending: std::cell::Cell<HANDLE>,
-    nonblocking: std::cell::Cell<bool>,
+    pending: std::cell::RefCell<LocalConnection>,
 }
-
-// SAFETY: a `HANDLE` is a plain kernel handle with no thread affinity, and every method takes `&self`
-// with interior mutability confined to `Cell`s that are only touched from the owning thread (the
-// accept loop). `control::run_listener` moves the whole listener to a worker thread, which is why
-// `Send` is needed at all.
-unsafe impl Send for IpcListener {}
 
 impl IpcListener {
     pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
-        self.nonblocking.set(nonblocking);
-        set_pipe_mode(self.pending.get(), nonblocking)
+        self.pending.borrow().set_nonblocking(nonblocking)
     }
 
     /// Accept one pending connection. Returns `WouldBlock` immediately when non-blocking and no
     /// client is waiting, so callers can poll this exactly as they poll a non-blocking Unix
     /// `accept`.
     pub fn accept(&self) -> io::Result<IpcConnection> {
-        let pending = self.pending.get();
+        let mut pending = self.pending.borrow_mut();
+        let nonblocking = pending.nonblocking.get();
         loop {
-            let connected = unsafe { ConnectNamedPipe(pending, std::ptr::null_mut()) } != 0;
-            if connected {
-                break;
-            }
-            let err = io::Error::last_os_error();
+            let err = match pending.perform(Operation::Connect) {
+                // In PIPE_NOWAIT, success after DisconnectNamedPipe just means the
+                // instance is listening again. Only ERROR_PIPE_CONNECTED has a client.
+                Ok(_) if nonblocking => continue,
+                Ok(_) => break,
+                Err(err) => err,
+            };
             match err.raw_os_error().map(|code| code as u32) {
                 // The client connected in the window between `CreateNamedPipeW` and here. Not an
                 // error: the instance is connected, which is all we wanted.
@@ -362,7 +356,7 @@ impl IpcListener {
                 // A short-lived discovery client connected and closed before this poll. Reset the
                 // same instance instead of letting one abandoned probe terminate the server.
                 Some(ERROR_NO_DATA) => {
-                    unsafe { DisconnectNamedPipe(pending) };
+                    unsafe { DisconnectNamedPipe(pending.handle()) };
                 }
                 // Non-blocking mode with nobody waiting.
                 Some(ERROR_PIPE_LISTENING) => {
@@ -377,35 +371,31 @@ impl IpcListener {
 
         // Replace the instance we are about to give away *before* handing it over, so the name
         // always has a free instance behind it.
-        let next = PipeInstance::create(&self.endpoint, false)?;
-        let next = next.into_raw();
-        if self.nonblocking.get() {
-            set_pipe_mode(next, true)?;
-        }
-        self.pending.set(next);
-
-        // The accepted connection starts blocking regardless of the listener's mode; the caller
-        // (`SessionServer::accept_new`) sets whatever mode it actually wants.
-        set_pipe_mode(pending, false)?;
-        Ok(IpcConnection::Local(LocalConnection::owning(
-            pending,
-            true,
-            Some(false),
-        )))
+        let next = LocalConnection::create(&self.endpoint, false)?;
+        next.set_nonblocking(nonblocking)?;
+        let connection = std::mem::replace(&mut *pending, next);
+        connection.set_nonblocking(false)?;
+        Ok(IpcConnection::Local(connection))
     }
 }
 
-impl Drop for IpcListener {
-    fn drop(&mut self) {
-        unsafe { CloseHandle(self.pending.get()) };
-    }
+struct Pipe {
+    handle: OwnedHandle,
+    shutdown: AtomicBool,
+    // The mode belongs to the pipe. Serialize changes across all clones.
+    applied_nowait: Mutex<Option<bool>>,
+}
+
+enum Operation<'a> {
+    Connect,
+    Read(&'a mut [u8]),
+    Write(&'a [u8]),
 }
 
 pub struct LocalConnection {
-    handle: OwnedHandle,
-    /// Which end of the pipe this is, which decides how peer_pid asks for the *other* end's pid.
+    pipe: Arc<Pipe>,
+    event: OwnedHandle,
     server_end: bool,
-    shutdown_signal: Arc<AtomicBool>,
     /// `Cell`s because the Unix backend's `set_*_timeout`/`set_nonblocking` take `&self` (they
     /// forward to socket options, which need no Rust-side state) and both backends must present the
     /// same signature. Here these genuinely are Rust-side state - the pipe API has no equivalent
@@ -413,33 +403,90 @@ pub struct LocalConnection {
     nonblocking: std::cell::Cell<bool>,
     read_timeout: std::cell::Cell<Option<Duration>>,
     write_timeout: std::cell::Cell<Option<Duration>>,
-    /// The mode last applied to the pipe instance - `Some(true)` for `PIPE_NOWAIT` - or `None`
-    /// before anything is known. Shared with every clone because the mode belongs to the instance,
-    /// and locked across the `SetNamedPipeHandleState` call so two clones changing it at once cannot
-    /// leave the record disagreeing with the pipe.
-    applied_nowait: Arc<Mutex<Option<bool>>>,
+}
+
+fn completion_event() -> io::Result<OwnedHandle> {
+    // SAFETY: Unnamed, manual-reset and non-inheritable.
+    let event = unsafe { CreateEventW(std::ptr::null(), 1, 0, std::ptr::null()) };
+    if event.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: CreateEventW returned a fresh, valid handle.
+    Ok(unsafe { OwnedHandle::from_raw_handle(event) })
 }
 
 impl LocalConnection {
-    /// `applied_nowait` is the mode the instance is known to be in, when the caller just set it.
-    fn owning(handle: HANDLE, server_end: bool, applied_nowait: Option<bool>) -> Self {
-        Self {
-            handle: OwnedHandle(handle),
+    fn owning(handle: OwnedHandle, server_end: bool) -> io::Result<Self> {
+        Ok(Self {
+            pipe: Arc::new(Pipe {
+                handle,
+                shutdown: AtomicBool::new(false),
+                applied_nowait: Mutex::new(server_end.then_some(false)),
+            }),
+            event: completion_event()?,
             server_end,
-            shutdown_signal: Arc::new(AtomicBool::new(false)),
-            applied_nowait: Arc::new(Mutex::new(applied_nowait)),
             nonblocking: std::cell::Cell::new(false),
             read_timeout: std::cell::Cell::new(None),
             write_timeout: std::cell::Cell::new(None),
+        })
+    }
+
+    fn handle(&self) -> HANDLE {
+        self.pipe.handle.as_raw_handle()
+    }
+
+    fn perform(&mut self, operation: Operation<'_>) -> io::Result<usize> {
+        let handle = self.handle();
+        let mut request = OVERLAPPED {
+            hEvent: self.event.as_raw_handle(),
+            ..Default::default()
+        };
+        let request = &raw mut request;
+        let mut transferred = 0;
+        // SAFETY: Each clone submits at most one request at a time. Its event and
+        // handle, the OVERLAPPED and any borrowed buffer remain live and stationary
+        // until completion, including when shutdown cancels the operation.
+        unsafe {
+            let ok = match operation {
+                Operation::Connect => ConnectNamedPipe(handle, request),
+                Operation::Read(buf) => ReadFile(
+                    handle,
+                    buf.as_mut_ptr(),
+                    buf.len().min(u32::MAX as usize) as u32,
+                    std::ptr::null_mut(),
+                    request,
+                ),
+                Operation::Write(buf) => WriteFile(
+                    handle,
+                    buf.as_ptr(),
+                    buf.len().min(MAX_WRITE) as u32,
+                    std::ptr::null_mut(),
+                    request,
+                ),
+            };
+            if ok == 0 {
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() != Some(ERROR_IO_PENDING as i32) {
+                    return Err(err);
+                }
+                // Shutdown may have called CancelIoEx just before we submitted.
+                if self.pipe.shutdown.load(Ordering::SeqCst) {
+                    CancelIoEx(handle, request);
+                }
+            }
+            if GetOverlappedResult(handle, request, &mut transferred, 1) == 0 {
+                let err = io::Error::last_os_error();
+                if err.raw_os_error() == Some(ERROR_OPERATION_ABORTED as i32)
+                    && self.pipe.shutdown.load(Ordering::SeqCst)
+                {
+                    return Err(io::Error::from_raw_os_error(ERROR_BROKEN_PIPE as i32));
+                }
+                return Err(err);
+            }
         }
+        Ok(transferred as usize)
     }
 }
-
-// SAFETY: as for `IpcListener` - a kernel handle has no thread affinity, and the connection is
-// owned by exactly one thread at a time (moved into a per-connection worker in `control.rs`, held by
-// the single-threaded server loop otherwise).
-unsafe impl Send for LocalConnection {}
-unsafe impl Send for IpcConnection {}
 
 pub enum IpcConnection {
     Local(LocalConnection),
@@ -455,7 +502,7 @@ impl IpcConnection {
         Self::Piped(piped)
     }
 
-    /// A second handle to the same pipe instance, so a caller can read on one and write on the
+    /// A second endpoint on the same pipe instance, so a caller can read on one and write on the
     /// other (`control.rs` does exactly this).
     pub fn try_clone(&self) -> io::Result<Self> {
         match self {
@@ -508,7 +555,7 @@ impl IpcConnection {
         if let Self::Local(local) = self
             && local.server_end
         {
-            unsafe { windows_sys::Win32::Storage::FileSystem::FlushFileBuffers(local.handle.0) };
+            unsafe { windows_sys::Win32::Storage::FileSystem::FlushFileBuffers(local.handle()) };
         }
         self.shutdown(std::net::Shutdown::Write)
     }
@@ -516,18 +563,13 @@ impl IpcConnection {
     pub fn shutdown(&self, _how: std::net::Shutdown) -> io::Result<()> {
         match self {
             Self::Local(local) => {
-                local.shutdown_signal.store(true, Ordering::SeqCst);
-                if local.server_end {
-                    unsafe {
-                        windows_sys::Win32::System::Pipes::DisconnectNamedPipe(local.handle.0)
-                    };
-                } else {
-                    unsafe {
-                        windows_sys::Win32::System::IO::CancelIoEx(
-                            local.handle.0,
-                            std::ptr::null_mut(),
-                        )
-                    };
+                local.pipe.shutdown.store(true, Ordering::SeqCst);
+                // SAFETY: All clones keep this handle alive and join their own requests.
+                unsafe {
+                    CancelIoEx(local.handle(), std::ptr::null_mut());
+                    if local.server_end {
+                        DisconnectNamedPipe(local.handle());
+                    }
                 }
                 Ok(())
             }
@@ -537,40 +579,17 @@ impl IpcConnection {
 }
 
 impl LocalConnection {
-    /// A second handle to the same pipe instance, so a caller can read on one and write on the
-    /// other (`control.rs` does exactly this).
-    ///
-    /// Note that pipe *mode* (`PIPE_WAIT`/`PIPE_NOWAIT`) is a property of the underlying pipe
-    /// instance, not of the handle, so a mode change through either clone is seen by both. That
-    /// matches how the clones are actually used - one reads, one writes, and the only caller that
-    /// toggles the mode does so around a single operation - but it is not the independent-per-handle
-    /// behavior a Unix `try_clone` would give.
+    /// Each clone needs its own completion event. Sharing the pipe handle lets
+    /// shutdown cancel every outstanding operation with one CancelIoEx.
     pub fn try_clone(&self) -> io::Result<Self> {
-        let mut duplicate: HANDLE = std::ptr::null_mut();
-        let ok = unsafe {
-            DuplicateHandle(
-                GetCurrentProcess(),
-                self.handle.0,
-                GetCurrentProcess(),
-                &mut duplicate,
-                0,
-                0, // non-inheritable: a spawned pane must never inherit a live endpoint.
-                DUPLICATE_SAME_ACCESS,
-            )
-        };
-        if ok == 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let clone = Self {
-            handle: OwnedHandle(duplicate),
+        Ok(Self {
+            pipe: Arc::clone(&self.pipe),
+            event: completion_event()?,
             server_end: self.server_end,
-            shutdown_signal: Arc::clone(&self.shutdown_signal),
             nonblocking: std::cell::Cell::new(self.nonblocking.get()),
             read_timeout: std::cell::Cell::new(self.read_timeout.get()),
             write_timeout: std::cell::Cell::new(self.write_timeout.get()),
-            applied_nowait: Arc::clone(&self.applied_nowait),
-        };
-        Ok(clone)
+        })
     }
 
     pub fn set_nonblocking(&self, nonblocking: bool) -> io::Result<()> {
@@ -593,6 +612,7 @@ impl LocalConnection {
     fn apply_mode(&self) -> io::Result<()> {
         let nowait = self.needs_nowait();
         let mut applied = self
+            .pipe
             .applied_nowait
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -602,14 +622,14 @@ impl LocalConnection {
         // Forget the old mode first: a failed change leaves the instance in a state we no longer
         // know, and the next call must try again rather than trust the record.
         *applied = None;
-        set_pipe_mode(self.handle.0, nowait)?;
+        set_pipe_mode(self.handle(), nowait)?;
         *applied = Some(nowait);
         Ok(())
     }
 
     /// Non-blocking mode *or* a timeout on either direction forces the pipe out of `PIPE_WAIT`,
     /// because both are emulated the same way: the operation returns immediately with zero bytes and
-    /// `read`/`write` decide what that means (see [`IpcConnection::wait_or_block`]).
+    /// `read`/`write` decide what that means (see [`LocalConnection::wait_or_block`]).
     ///
     /// This is per-*instance*, not per-handle (see [`IpcConnection::try_clone`]), which is why the
     /// decision cannot be "does *this* operation have a deadline" - a clone reading with a timeout
@@ -631,9 +651,9 @@ impl LocalConnection {
         let mut pid: u32 = 0;
         let ok = unsafe {
             if self.server_end {
-                GetNamedPipeClientProcessId(self.handle.0, &mut pid)
+                GetNamedPipeClientProcessId(self.handle(), &mut pid)
             } else {
-                GetNamedPipeServerProcessId(self.handle.0, &mut pid)
+                GetNamedPipeServerProcessId(self.handle(), &mut pid)
             }
         };
         (ok != 0 && pid != 0).then_some(pid)
@@ -651,51 +671,28 @@ impl Read for IpcConnection {
 
 impl Read for LocalConnection {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if buf.is_empty() {
+            return Ok(0);
+        }
         let deadline = self
             .read_timeout
             .get()
             .map(|timeout| Instant::now() + timeout);
         loop {
-            if self.shutdown_signal.load(Ordering::Relaxed) {
+            if self.pipe.shutdown.load(Ordering::Relaxed) {
                 return Ok(0);
             }
-            let mut read: u32 = 0;
-            let ok = unsafe {
-                ReadFile(
-                    self.handle.0,
-                    buf.as_mut_ptr().cast(),
-                    buf.len() as u32,
-                    &mut read,
-                    std::ptr::null_mut(),
-                )
-            };
-            if ok != 0 && read > 0 {
-                return Ok(read as usize);
-            }
-            if ok != 0 {
-                // Succeeded with zero bytes: `PIPE_NOWAIT` with nothing buffered. This is *not*
-                // EOF - reporting `Ok(0)` here would make every caller conclude the peer had hung
-                // up (see the module doc comment).
-                match self.wait_or_block(deadline)? {
-                    Waited::Retry => continue,
-                    Waited::WouldBlock => {
-                        return Err(io::Error::new(io::ErrorKind::WouldBlock, "no data"));
-                    }
-                }
-            }
-            let err = io::Error::last_os_error();
-            match err.raw_os_error().map(|code| code as u32) {
-                // The genuine "peer closed the pipe" case, and the only thing that may become the
-                // `Ok(0)` that means EOF to `io::Read`.
-                // A server that disconnected its end is gone just as surely as one that closed it.
-                Some(ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED) => return Ok(0),
-                Some(ERROR_NO_DATA) => match self.wait_or_block(deadline)? {
-                    Waited::Retry => continue,
-                    Waited::WouldBlock => {
-                        return Err(io::Error::new(io::ErrorKind::WouldBlock, "no data"));
-                    }
+            match self.perform(Operation::Read(buf)) {
+                Ok(0) => {}
+                Ok(read) => return Ok(read),
+                Err(err) => match err.raw_os_error().map(|code| code as u32) {
+                    Some(ERROR_NO_DATA) => {}
+                    Some(ERROR_BROKEN_PIPE | ERROR_PIPE_NOT_CONNECTED) => return Ok(0),
+                    _ => return Err(err),
                 },
-                _ => return Err(err),
+            }
+            if let Waited::WouldBlock = self.wait_or_block(deadline)? {
+                return Err(io::Error::new(io::ErrorKind::WouldBlock, "no data"));
             }
         }
     }
@@ -726,45 +723,26 @@ impl Write for LocalConnection {
             .get()
             .map(|timeout| Instant::now() + timeout);
         loop {
-            if self.shutdown_signal.load(Ordering::Relaxed) {
+            if self.pipe.shutdown.load(Ordering::Relaxed) {
                 return Err(io::Error::new(
                     io::ErrorKind::BrokenPipe,
                     "connection shut down",
                 ));
             }
-            let mut written: u32 = 0;
-            let ok = unsafe {
-                WriteFile(
-                    self.handle.0,
-                    buf.as_ptr(),
-                    buf.len().min(MAX_WRITE) as u32,
-                    &mut written,
-                    std::ptr::null_mut(),
-                )
-            };
-            if ok != 0 && written > 0 {
-                return Ok(written as usize);
-            }
-            if ok != 0 {
-                // Succeeded with zero bytes written: the outbound buffer is full and the pipe is in
-                // non-waiting mode. `Ok(0)` would tell the session server's `flush_clients` that the
-                // client is dead and evict it, so this must be `WouldBlock` - which is exactly the
-                // signal its backpressure/eviction logic wants.
-                match self.wait_or_block(deadline)? {
-                    Waited::Retry => continue,
-                    Waited::WouldBlock => {
-                        return Err(io::Error::new(io::ErrorKind::WouldBlock, "pipe full"));
+            match self.perform(Operation::Write(buf)) {
+                // In non-waiting mode a full pipe can succeed with zero bytes.
+                Ok(0) => {}
+                Ok(written) => return Ok(written),
+                Err(err) => match err.raw_os_error().map(|code| code as u32) {
+                    // On a write ERROR_NO_DATA means the pipe is closing.
+                    Some(ERROR_BROKEN_PIPE | ERROR_NO_DATA) => {
+                        return Err(io::Error::new(io::ErrorKind::BrokenPipe, "peer closed"));
                     }
-                }
+                    _ => return Err(err),
+                },
             }
-            let err = io::Error::last_os_error();
-            match err.raw_os_error().map(|code| code as u32) {
-                // On a *write*, `ERROR_NO_DATA` means the pipe is being closed - not "nothing to do"
-                // as it does on a read. Both it and `ERROR_BROKEN_PIPE` mean the peer is gone.
-                Some(ERROR_BROKEN_PIPE | ERROR_NO_DATA) => {
-                    return Err(io::Error::new(io::ErrorKind::BrokenPipe, "peer closed"));
-                }
-                _ => return Err(err),
+            if let Waited::WouldBlock = self.wait_or_block(deadline)? {
+                return Err(io::Error::new(io::ErrorKind::WouldBlock, "pipe full"));
             }
         }
     }
@@ -794,7 +772,7 @@ impl LocalConnection {
     ///   a `try_clone`d sibling with a read timeout puts the shared pipe instance into non-waiting
     ///   mode, so a write with no timeout of its own still lands here and must block, not fail.
     fn wait_or_block(&self, deadline: Option<Instant>) -> io::Result<Waited> {
-        if self.shutdown_signal.load(Ordering::Relaxed) {
+        if self.pipe.shutdown.load(Ordering::Relaxed) {
             return Err(io::Error::new(
                 io::ErrorKind::BrokenPipe,
                 "connection shut down",
@@ -811,7 +789,7 @@ impl LocalConnection {
         let mut available: u32 = 0;
         let ok = unsafe {
             PeekNamedPipe(
-                self.handle.0,
+                self.handle(),
                 std::ptr::null_mut(),
                 0,
                 std::ptr::null_mut(),
@@ -863,15 +841,6 @@ pub(crate) fn is_pipe_busy(err: &io::Error) -> bool {
     err.kind() == io::ErrorKind::WouldBlock || err.raw_os_error() == Some(ERROR_PIPE_BUSY as i32)
 }
 
-/// Closes its handle on drop, so none of the `?` early-returns above can leak one.
-struct OwnedHandle(HANDLE);
-
-impl Drop for OwnedHandle {
-    fn drop(&mut self) {
-        unsafe { CloseHandle(self.0) };
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -915,6 +884,50 @@ mod tests {
         client.read_exact(&mut buf).expect("client read");
         assert_eq!(&buf, b"pong");
 
+        endpoint.remove_stale();
+    }
+
+    #[test]
+    fn a_pending_reply_read_allows_an_update_and_shutdown_on_other_clones() {
+        let endpoint = temp_endpoint("duplex");
+        let listener = endpoint.bind().unwrap().into_listener();
+        // A producer listens for picker events even while it has a new preview
+        // to send. Neither side can wait for another event to let that write pass.
+        for client_sends in [true, false] {
+            let client = endpoint.connect().unwrap();
+            let server = listener.accept().unwrap();
+            let (sender, mut peer) = if client_sends {
+                (client, server)
+            } else {
+                (server, client)
+            };
+            let mut reader = sender.try_clone().unwrap();
+            let mut writer = sender.try_clone().unwrap();
+            let (started, ready) = std::sync::mpsc::sync_channel(0);
+            let (finished, result) = std::sync::mpsc::channel();
+            let task = std::thread::spawn(move || {
+                started.send(()).unwrap();
+                finished.send(reader.read(&mut [0])).unwrap();
+            });
+            ready.recv().unwrap();
+            let send = std::thread::spawn(move || writer.write_all(b"update"));
+            peer.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let mut update = [0; 6];
+            peer.read_exact(&mut update).unwrap();
+            assert_eq!(&update, b"update");
+            send.join().unwrap().unwrap();
+
+            // The read must finish even while the silent peer is still alive.
+            sender.shutdown(std::net::Shutdown::Both).unwrap();
+            assert_eq!(
+                result
+                    .recv_timeout(Duration::from_secs(3))
+                    .unwrap()
+                    .unwrap(),
+                0
+            );
+            task.join().unwrap();
+        }
         endpoint.remove_stale();
     }
 

@@ -234,7 +234,17 @@ impl IpcConnection {
 
     pub fn shutdown(&self, how: std::net::Shutdown) -> io::Result<()> {
         match self {
-            Self::Local(stream) => stream.shutdown(how),
+            Self::Local(stream) => match stream.shutdown(how) {
+                // Darwin stops SHUT_RDWR at the already-closed read half. The
+                // peer still needs EOF even when another clone holds the socket.
+                Err(err)
+                    if how == std::net::Shutdown::Both
+                        && err.kind() == io::ErrorKind::NotConnected =>
+                {
+                    stream.shutdown(std::net::Shutdown::Write)
+                }
+                result => result,
+            },
             Self::Piped(piped) => piped.shutdown(),
         }
     }

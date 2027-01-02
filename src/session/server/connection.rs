@@ -156,7 +156,7 @@ impl SessionServer {
     }
 
     /// Encode and deliver a synthetic mouse gesture from an attached client against the server's
-    /// live parser state, replying in the same pump step so `mark: true` acts as a stream barrier.
+    /// live parser state, acknowledging a queued write only when it finishes.
     #[allow(clippy::too_many_arguments)]
     fn handle_send_mouse(
         &mut self,
@@ -199,8 +199,34 @@ impl SessionServer {
             ));
         }
         let owner = local.then_some(client_id);
-        match self.deliver_mouse_checked(owner, pane_id, Some(generation), action, mark) {
-            Ok(()) => reply(control::ControlResponse::empty()),
+        let key = PresentationKey {
+            pane_id,
+            generation,
+            local,
+        };
+        if mark
+            && self
+                .client(client_id)
+                .is_some_and(|c| c.mouse_marks.contains_key(&key))
+        {
+            return reply(control::ControlResponse::error_with(
+                control::ControlErrorCode::Conflict,
+                "pane has an unconfirmed mouse gesture",
+            ));
+        }
+        let ack = InputReply::Mouse {
+            client: client_id,
+            request_id,
+            mark,
+        };
+        match self.deliver_mouse_checked(owner, pane_id, Some(generation), action, ack) {
+            Ok(true) => reply(control::ControlResponse::empty()),
+            Ok(false) => {
+                if mark && let Some(client) = self.client_mut(client_id) {
+                    client.mouse_marks.insert(key, VecDeque::new());
+                }
+                Vec::new()
+            }
             Err(response) => reply(response),
         }
     }
@@ -232,10 +258,20 @@ impl SessionServer {
             if self.defer_history_input(id, pane_id, local, generation, bytes, latency_sensitive) {
                 return;
             }
-            if latency_sensitive {
-                self.handle_pane_input(owner, pane_id, generation, bytes);
-            } else {
-                self.write_pane_input(owner, pane_id, generation, bytes);
+            if let Err(response) = self.submit_input(
+                owner,
+                pane_id,
+                generation,
+                bytes,
+                latency_sensitive,
+                Some(InputReply::Typing(id)),
+            ) && (response.code == Some(control::ControlErrorCode::Conflict)
+                || self
+                    .live_pane_mut(owner, pane_id, generation)
+                    .is_some_and(|p| p.pty.is_some()))
+            {
+                // In-flight keystrokes for a pane already gone are harmless.
+                self.input_error(id, response);
             }
         }
     }
@@ -428,6 +464,7 @@ impl SessionServer {
         if is_query
             && !self.holds_agent_wait(id)
             && !self.capture_waits.contains_key(&id)
+            && !self.input_replies.contains_key(&id)
             && !self.controller_relays.holds(id)
             && !self.holds_recording_reply(id)
             && !self.holds_deployment_reply(id)
@@ -452,6 +489,11 @@ impl SessionServer {
     }
 
     fn accepts_client_control(&mut self, id: ClientId, message: &ClientMessage) -> bool {
+        // A headless socket carries one request. A second one cannot replace
+        // the reply to its outstanding write.
+        if self.input_replies.contains_key(&id) {
+            return false;
+        }
         if self
             .clients
             .iter()

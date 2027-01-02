@@ -134,8 +134,21 @@ impl ServerPty {
 
     pub fn write(&self, bytes: &[u8]) -> io::Result<()> {
         match &self.backend {
-            Backend::Direct(pty) => pty.write(bytes),
+            Backend::Direct(pty) => pty.queue_write(bytes),
             Backend::Relay(remote) => remote.send(INPUT, bytes),
+        }
+    }
+
+    /// The caller can reply now if the write completed inline. A relay accepts
+    /// input at its command queue, as before, and drains it on its own thread.
+    pub(super) fn write_with(
+        &self,
+        bytes: &[u8],
+        complete: impl FnOnce(io::Result<()>) + Send + 'static,
+    ) -> io::Result<bool> {
+        match &self.backend {
+            Backend::Direct(pty) => pty.queue_write_with(bytes, complete),
+            Backend::Relay(remote) => remote.send(INPUT, bytes).map(|()| true),
         }
     }
 
@@ -278,7 +291,12 @@ impl Remote {
         let size = packet.len();
         self.commands
             .try_push(packet, size)
-            .map_err(|_| io::Error::other("pane relay closed or busy"))
+            .map_err(|error| match error {
+                PushError::Closed(_) => {
+                    io::Error::new(io::ErrorKind::BrokenPipe, "pane relay closed")
+                }
+                _ => io::Error::new(io::ErrorKind::WouldBlock, "pane relay busy"),
+            })
     }
 
     fn shutdown(&self) -> io::Result<()> {
@@ -358,6 +376,7 @@ impl RelayOffer {
                         break;
                     }
                 }
+                queue.close();
                 let _ = writer.shutdown(Shutdown::Both);
             })?;
         // Reserve all fallible local resources before asking the source to commit.
@@ -589,8 +608,14 @@ fn serve(
         .name("move-host-output".into())
         .spawn(move || {
             if let Ok(pty) = start.recv() {
-                let _ = write_output(&mut sender, &pty, &output);
+                let failed = write_output(&mut sender, &pty, &output).is_err();
                 let _ = sender.shutdown(Shutdown::Both);
+                if failed {
+                    // A saturated relay may be waiting in a PTY write instead
+                    // of reading the socket. Cancel it on a broken output link.
+                    output.close();
+                    let _ = pty.kill();
+                }
             }
         })?;
     {
@@ -671,7 +696,38 @@ fn read_commands(socket: &mut IpcConnection, pty: &ServerPty) -> io::Result<()> 
             // A terminal can reject a write or resize transiently. It must not
             // be killed just because that operation failed.
             INPUT => {
-                let _ = pty.write(&bytes);
+                // Keep reading resize, credit and disconnect while a child
+                // stalls. Only a saturated queue must backpressure this
+                // relay's own thread. Its peer has already accepted the bytes.
+                // At saturation the next socket read (including EOF) waits for
+                // space in the PTY or cancellation from the output side.
+                let output = Arc::clone(&pty.output);
+                let result = pty.write_with(&bytes, move |result| {
+                    if let Err(error) = result {
+                        output.send(TerminalPtyEvent::Error(error.to_string().into()));
+                    }
+                });
+                if let Err(error) = result {
+                    let result = if error.kind() == io::ErrorKind::WouldBlock {
+                        match &pty.backend {
+                            Backend::Direct(master) => master.write(&bytes),
+                            Backend::Relay(remote) => {
+                                let packet = frame(INPUT, &bytes)?;
+                                let size = packet.len();
+                                remote
+                                    .commands
+                                    .push_blocking_with(packet, size, |_, _| false)
+                                    .map_err(|_| io::Error::other("pane relay closed"))
+                            }
+                        }
+                    } else {
+                        Err(error)
+                    };
+                    if let Err(error) = result {
+                        pty.output
+                            .send(TerminalPtyEvent::Error(error.to_string().into()));
+                    }
+                }
             }
             RESIZE if bytes.len() == 8 => {
                 let word = |i| u16::from_be_bytes([bytes[i], bytes[i + 1]]);
@@ -754,6 +810,28 @@ mod tests {
         let (text, status) = result(&destination, 42, 11);
         assert_eq!(status, 42);
         assert_eq!(text.trim(), "first:second:36 92");
+    }
+
+    #[test]
+    fn a_relay_sees_disconnect_while_the_child_is_not_reading() {
+        let (events, pty) = spawn("stty raw -echo; printf ready; exec sleep 60");
+        assert!(events.wait_for_item_or_wake(0, TIMEOUT));
+        let pty = Arc::new(pty);
+        let host = Arc::clone(&pty);
+        let (mut client, socket) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (done, received) = mpsc::channel();
+        let reader = thread::spawn(move || {
+            let error = read_commands(&mut IpcConnection::from_unix(socket), &host).unwrap_err();
+            let _ = done.send(error.kind());
+        });
+        client
+            .write_all(&frame(INPUT, &[b'x'; 65_536]).unwrap())
+            .unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        let result = received.recv_timeout(TIMEOUT);
+        pty.kill().unwrap();
+        reader.join().unwrap();
+        assert_eq!(result.unwrap(), io::ErrorKind::UnexpectedEof);
     }
 
     #[test]

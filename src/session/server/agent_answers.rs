@@ -163,7 +163,7 @@ impl SessionServer {
         };
         let pane_id = answer.reference.pane.pane_id;
         let bytes = self.session_key_bytes(pane_id, &[key.into()], false)?;
-        self.write_running_pane(pane_id, bytes)?;
+        self.write_running_pane(pane_id, &bytes, None)?;
         if key == "Enter" {
             answer.stage = Stage::Entered;
             if let Some(pane) = self.panes.get_mut(&pane_id) {

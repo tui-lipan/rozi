@@ -725,6 +725,7 @@ impl SessionServer {
         self.clear_browse_requests(id);
         self.remove_agent_waits(id);
         self.capture_waits.remove(&id);
+        self.input_replies.remove(&id);
         self.controller_relays.forget_requester(id);
         self.cancel_client_attachments(id);
         self.drop_client_drags(id);

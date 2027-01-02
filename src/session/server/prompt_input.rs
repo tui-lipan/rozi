@@ -26,14 +26,16 @@ pub(super) struct HeldSubmit {
     generation: u64,
     /// The pane's output sequence when the paste was written.
     output: u64,
-    pasted: Instant,
+    /// The Enter delay starts only when the PTY has accepted the entire paste.
+    pasted: Option<Instant>,
+    queued_bytes: usize,
     enter: Vec<u8>,
     queued: VecDeque<Queued>,
 }
 
 /// Input that arrived while an Enter was held, in the order it arrived.
 enum Queued {
-    Input(Vec<u8>),
+    Input(Vec<u8>, Option<InputReply>),
     /// The Enter of a prompt whose paste is the input queued just before it.
     Submit(Vec<u8>),
 }
@@ -65,7 +67,7 @@ impl SessionServer {
         }
         // The paste goes the ordinary way, and waits behind an Enter already held for the pane.
         // A submitted prompt leaves no unsent draft, so it does not count as someone typing.
-        self.write_running_pane(id, prompt.paste)?;
+        let inline = self.write_running_pane(id, &prompt.paste, Some(InputReply::Prompt))?;
         self.agent_requests.note_prompt_submitted(id);
         if let Some(held) = self.held_submits.get_mut(&id) {
             held.queued.push_back(Queued::Submit(prompt.enter));
@@ -77,7 +79,8 @@ impl SessionServer {
             HeldSubmit {
                 generation: pane.generation,
                 output: pane.output_sequence,
-                pasted: Instant::now(),
+                pasted: inline.then(Instant::now),
+                queued_bytes: 0,
                 enter: prompt.enter,
                 queued: VecDeque::new(),
             },
@@ -92,7 +95,17 @@ impl SessionServer {
             return false;
         };
         if held.generation != generation {
-            self.held_submits.remove(&pane_id);
+            // A late keystroke for a previous process must not cancel the
+            // current process's pending Enter.
+            if self
+                .panes
+                .get(&pane_id)
+                .is_some_and(|p| p.generation == held.generation)
+            {
+                return false;
+            }
+            let stale = self.held_submits.remove(&pane_id).unwrap();
+            self.cancel_queued_input(pane_id, stale);
             return false;
         }
         true
@@ -105,16 +118,73 @@ impl SessionServer {
         pane_id: PaneId,
         generation: u64,
         bytes: &[u8],
-    ) -> bool {
+        reply: Option<InputReply>,
+    ) -> std::result::Result<bool, ControlResponse> {
         if !self.has_live_held_submit(pane_id, generation) {
-            return false;
+            return Ok(false);
         }
-        self.held_submits
+        let held = self
+            .held_submits
             .get_mut(&pane_id)
-            .expect("live held submit")
-            .queued
-            .push_back(Queued::Input(bytes.to_vec()));
-        true
+            .expect("live held submit");
+        let cost = bytes.len() + std::mem::size_of::<Queued>();
+        if held.queued_bytes.saturating_add(cost) > self.max_backlog {
+            return Err(ControlResponse::error_with(
+                control::ControlErrorCode::Conflict,
+                "pane has a full input queue; retry after the prompt finishes",
+            ));
+        }
+        held.queued_bytes += cost;
+        held.queued.push_back(Queued::Input(bytes.to_vec(), reply));
+        Ok(true)
+    }
+
+    pub(super) fn finish_prompt_paste(
+        &mut self,
+        id: PaneId,
+        generation: u64,
+        error: Option<ControlResponse>,
+    ) {
+        let Some(held) = self
+            .held_submits
+            .get_mut(&id)
+            .filter(|held| held.generation == generation)
+        else {
+            return;
+        };
+        if error.is_some()
+            || self
+                .panes
+                .get(&id)
+                .is_none_or(|pane| pane.generation != generation)
+        {
+            let held = self.held_submits.remove(&id).unwrap();
+            self.cancel_queued_input(id, held);
+        } else {
+            held.output = self.panes[&id].output_sequence;
+            held.pasted = Some(Instant::now());
+        }
+    }
+
+    fn cancel_queued_input(&mut self, id: PaneId, held: HeldSubmit) {
+        for item in held.queued {
+            if let Queued::Input(
+                _,
+                Some(reply @ (InputReply::Typing(_) | InputReply::Headless(_))),
+            ) = item
+            {
+                self.finish_input(
+                    None,
+                    id,
+                    held.generation,
+                    reply,
+                    Some(ControlResponse::error_with(
+                        control::ControlErrorCode::PaneNotRunning,
+                        "the previous prompt could not be delivered",
+                    )),
+                );
+            }
+        }
     }
 
     /// Send every held Enter whose paste the program has drawn, or has had long enough to, then
@@ -125,7 +195,10 @@ impl SessionServer {
             .iter()
             .filter(|(id, held)| {
                 let max_delay = self.submit_max_delay;
-                let elapsed = held.pasted.elapsed();
+                let Some(pasted) = held.pasted else {
+                    return false;
+                };
+                let elapsed = pasted.elapsed();
                 let drawn = self
                     .panes
                     .get(id)
@@ -143,17 +216,19 @@ impl SessionServer {
     pub(super) fn held_submit_deadline(&self) -> Option<Instant> {
         self.held_submits
             .iter()
-            .map(|(id, held)| {
+            .filter_map(|(id, held)| {
                 let drawn = self
                     .panes
                     .get(id)
                     .is_none_or(|pane| pane.output_sequence != held.output);
-                held.pasted
-                    + if drawn {
-                        SUBMIT_MIN_DELAY
-                    } else {
-                        self.submit_max_delay
-                    }
+                Some(
+                    held.pasted?
+                        + if drawn {
+                            SUBMIT_MIN_DELAY
+                        } else {
+                            self.submit_max_delay
+                        },
+                )
             })
             .min()
     }
@@ -166,19 +241,31 @@ impl SessionServer {
         };
         let generation = held.generation;
         if self
-            .panes
-            .get(&id)
-            .is_none_or(|pane| pane.generation != generation)
+            .submit_input(None, id, generation, &held.enter, false, None)
+            .is_err()
         {
+            self.cancel_queued_input(id, held);
             return;
         }
-        self.write_pane_now(None, id, generation, &held.enter);
         while let Some(queued) = held.queued.pop_front() {
             match queued {
-                Queued::Input(bytes) => self.write_pane_now(None, id, generation, &bytes),
+                Queued::Input(bytes, reply) => {
+                    held.queued_bytes -= bytes.len() + std::mem::size_of::<Queued>();
+                    let sent = self.submit_input(None, id, generation, &bytes, false, reply);
+                    if matches!(reply, Some(InputReply::Prompt)) {
+                        let Ok(inline) = sent else {
+                            self.cancel_queued_input(id, held);
+                            return;
+                        };
+                        held.pasted = inline.then(Instant::now);
+                    } else if let Some(reply) = reply
+                        && !matches!(sent, Ok(false))
+                    {
+                        self.finish_input(None, id, generation, reply, sent.err());
+                    }
+                }
                 Queued::Submit(enter) => {
                     held.enter = enter;
-                    held.pasted = Instant::now();
                     held.output = self.panes[&id].output_sequence;
                     self.held_submits.insert(id, held);
                     return;
@@ -237,11 +324,13 @@ mod tests {
             server.write_prompt(3, input, false).unwrap();
         };
         let expire = |server: &mut SessionServer| {
-            server.held_submits.get_mut(&3).unwrap().pasted -= SUBMIT_MAX_DELAY;
+            server.held_submits.get_mut(&3).unwrap().pasted =
+                Some(Instant::now() - SUBMIT_MAX_DELAY);
             server.send_due_submits();
         };
 
         prompt(&mut server, "fix it");
+        assert!(!server.has_live_held_submit(3, 0));
         server.session_write_input(3, b"x".to_vec()).unwrap();
         prompt(&mut server, "again");
         server.send_due_submits();
@@ -410,7 +499,7 @@ mod tests {
         assert!(server.held_submits[&3].queued.is_empty());
 
         // Flush the held prompt submission and confirm no stray mouse bytes were queued behind it.
-        server.held_submits.get_mut(&3).unwrap().pasted -= SUBMIT_MAX_DELAY;
+        server.held_submits.get_mut(&3).unwrap().pasted = Some(Instant::now() - SUBMIT_MAX_DELAY);
         server.send_due_submits();
         echoed(
             &received,

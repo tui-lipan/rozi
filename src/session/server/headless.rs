@@ -819,8 +819,11 @@ impl SessionServer {
                     },
                     reply,
                 )),
-                _ if request.command.pane_wait().is_some() => {
-                    Some(self.register_capture_wait(client_id, request.clone(), reply.clone()))
+                ControlCommand::SendMouse { .. }
+                | ControlCommand::SendText { .. }
+                | ControlCommand::SendKeys { .. }
+                | ControlCommand::CapturePane { wait: Some(_), .. } => {
+                    Some(self.register_send_or_wait(client_id, &request.command, reply.clone()))
                 }
                 _ => None,
             }
@@ -1031,18 +1034,9 @@ impl SessionServer {
                 wait: _,
                 image_pixels,
             } => self.session_capture_pane(target, scrollback, render, scale, image_pixels),
-            ControlCommand::SendText { target, text, .. } => {
-                self.session_send_bytes(target, text.into_bytes())
-            }
-            ControlCommand::SendKeys {
-                target,
-                keys,
-                literal,
-                ..
-            } => self.session_send_keys(target, &keys, literal),
-            ControlCommand::SendMouse { target, action, .. } => {
-                self.session_send_mouse(target, &action)
-            }
+            ControlCommand::SendMouse { .. }
+            | ControlCommand::SendText { .. }
+            | ControlCommand::SendKeys { .. } => unreachable!("input is submitted above"),
             ControlCommand::NewPane {
                 command,
                 argv,
@@ -2315,28 +2309,26 @@ impl SessionServer {
         PaneCapture { id, title, content }.into_response()
     }
 
-    fn session_send_bytes(&mut self, target: Option<PaneId>, bytes: Vec<u8>) -> ControlResponse {
-        let id = match self.session_target_pane(target) {
-            Ok(id) => id,
-            Err(response) => return response,
-        };
-        match self.session_write_input(id, bytes) {
-            Ok(()) => ControlResponse::empty(),
-            Err(response) => response,
-        }
-    }
-
-    /// Write `bytes` to pane `id`'s program, as a headless caller.
+    #[cfg(test)]
     pub(super) fn session_write_input(
         &mut self,
         id: PaneId,
         bytes: Vec<u8>,
     ) -> std::result::Result<(), ControlResponse> {
+        self.write_human_input(id, &bytes, None).map(|_| ())
+    }
+
+    pub(super) fn write_human_input(
+        &mut self,
+        id: PaneId,
+        bytes: &[u8],
+        reply: Option<InputReply>,
+    ) -> std::result::Result<bool, ControlResponse> {
         self.ensure_headless_input_unlocked()?;
-        self.write_running_pane(id, bytes)?;
+        let inline = self.write_running_pane(id, bytes, reply)?;
         self.note_human_pane_input(id);
         self.yield_answer_to_typing(id);
-        Ok(())
+        Ok(inline)
     }
 
     pub(super) fn ensure_headless_input_unlocked(
@@ -2361,8 +2353,9 @@ impl SessionServer {
     pub(super) fn write_running_pane(
         &mut self,
         id: PaneId,
-        bytes: Vec<u8>,
-    ) -> std::result::Result<(), ControlResponse> {
+        bytes: &[u8],
+        reply: Option<InputReply>,
+    ) -> std::result::Result<bool, ControlResponse> {
         if self.agent_history.contains_key(&id) {
             return Err(ControlResponse::error_with(
                 ControlErrorCode::Conflict,
@@ -2382,27 +2375,7 @@ impl SessionServer {
             ));
         }
         let generation = pane.generation;
-        self.handle_pane_input(None, id, generation, &bytes);
-        Ok(())
-    }
-
-    fn session_send_keys(
-        &mut self,
-        target: Option<PaneId>,
-        keys: &[String],
-        literal: bool,
-    ) -> ControlResponse {
-        let id = match self.session_target_pane(target) {
-            Ok(id) => id,
-            Err(response) => return response,
-        };
-        match self
-            .session_key_bytes(id, keys, literal)
-            .and_then(|bytes| self.session_write_input(id, bytes))
-        {
-            Ok(()) => ControlResponse::empty(),
-            Err(response) => response,
-        }
+        self.submit_input(None, id, generation, bytes, true, reply)
     }
 
     /// Encode `keys` for pane `id`, all of them or none.
@@ -2443,34 +2416,6 @@ impl SessionServer {
         Ok(bytes)
     }
 
-    fn session_send_mouse(
-        &mut self,
-        target: Option<PaneId>,
-        action: &crate::control::MouseAction,
-    ) -> ControlResponse {
-        let id = match self.session_target_pane(target) {
-            Ok(id) => id,
-            Err(response) => return response,
-        };
-        match self.session_write_mouse(id, action) {
-            Ok(()) => ControlResponse::empty(),
-            Err(response) => response,
-        }
-    }
-
-    /// Encode and write a synthetic mouse gesture to shared pane `id` for a headless caller.
-    ///
-    /// Unlike keyboard input, synthetic mouse gestures are viewport-dependent and acknowledged, so
-    /// they are never queued behind a held prompt submission and propagate PTY write failures.
-    pub(super) fn session_write_mouse(
-        &mut self,
-        id: PaneId,
-        action: &crate::control::MouseAction,
-    ) -> std::result::Result<(), ControlResponse> {
-        self.ensure_headless_input_unlocked()?;
-        self.deliver_mouse_checked(None, id, None, action, false)
-    }
-
     /// Validate, encode, and write a synthetic mouse gesture against live server parser state.
     ///
     /// Refuses shared panes that are reading agent history or holding a pending prompt submission
@@ -2482,8 +2427,8 @@ impl SessionServer {
         pane_id: PaneId,
         expected_generation: Option<u64>,
         action: &crate::control::MouseAction,
-        mark: bool,
-    ) -> std::result::Result<(), ControlResponse> {
+        ack: InputReply,
+    ) -> std::result::Result<bool, ControlResponse> {
         if owner.is_none() && self.agent_history.contains_key(&pane_id) {
             return Err(ControlResponse::error_with(
                 ControlErrorCode::Conflict,
@@ -2522,8 +2467,8 @@ impl SessionServer {
                 )
             })?;
         let bytes = Self::encode_mouse_for_pane(pane_id, pane, action)?;
-        self.write_pane_now_checked(owner, pane_id, generation, &bytes)?;
-        if mark
+        let inline = self.submit_input(owner, pane_id, generation, &bytes, true, Some(ack))?;
+        if matches!(ack, InputReply::Mouse { mark: true, .. })
             && let Some(pane) = self
                 .pane_mut(owner, pane_id)
                 .filter(|pane| pane.generation == generation)
@@ -2534,7 +2479,7 @@ impl SessionServer {
             self.note_human_pane_input(pane_id);
             self.yield_answer_to_typing(pane_id);
         }
-        Ok(())
+        Ok(inline)
     }
 
     /// Encode `action` for `pane` using its live parser mouse mode, cell dimensions, and grid size.

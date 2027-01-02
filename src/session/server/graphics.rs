@@ -275,6 +275,7 @@ impl SessionServer {
                 if !client.attached
                     || client.parked
                     || client.close_after_flush
+                    || client.mouse_marks.contains_key(&key)
                     || owner.is_some_and(|owner| owner != client.id)
                 {
                     return None;

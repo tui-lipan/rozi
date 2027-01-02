@@ -291,6 +291,7 @@ pub struct SessionServer {
     /// How long a held Enter waits for its paste to be drawn before it is sent anyway.
     submit_max_delay: Duration,
     capture_waits: HashMap<ClientId, capture_waits::PendingCaptureWait>,
+    input_replies: HashMap<ClientId, headless::ReplyTo>,
     /// Layout writes handed to the client holding layout control, waiting for its answer.
     controller_relays: controller_relay::ControllerRelays,
     attachments: attachments::Attachments,
@@ -1136,6 +1137,8 @@ struct EncodedOutput {
     bytes: Vec<u8>,
     media: Vec<tui_lipan::TerminalOutputMedia>,
     scope: Option<PresentationKey>,
+    /// A media frame already has its acquisition sequence assigned.
+    acquired: bool,
     /// The capability a client must have negotiated to be sent this frame: the send gate. Set from
     /// [`ServerMessage::required_capability`] when a control message is encoded.
     required: Option<protocol::Capability>,
@@ -1418,6 +1421,12 @@ struct ClientConn {
     stream: IpcConnection,
     decoder: protocol::FrameDecoder,
     outbox: VecDeque<OutboxFrame>,
+    /// Output racing a pending checked mouse write. Only the requesting
+    /// client and addressed pane wait. Bound this like the socket outbox,
+    /// but do not count it as transport pressure. The child may have to
+    /// drain output before it can read the gesture.
+    mouse_marks: HashMap<PresentationKey, VecDeque<CatchUpFrame>>,
+    marked_bytes: usize,
     outbox_base: u64,
     outbox_replacements: HashMap<ReplacementKey, u64>,
     coalesced_frames: u64,
@@ -1506,6 +1515,8 @@ impl ClientConn {
             stream,
             decoder: protocol::FrameDecoder::default(),
             outbox: VecDeque::new(),
+            mouse_marks: HashMap::new(),
+            marked_bytes: 0,
             outbox_base: 0,
             outbox_replacements: HashMap::new(),
             coalesced_frames: 0,
@@ -1552,11 +1563,7 @@ impl ClientConn {
     }
 
     fn front_started(&self) -> bool {
-        self.front_offset > 0
-            || self
-                .outbox
-                .front()
-                .is_some_and(|f| f.bytes.scope.is_some() && f.bytes.media.is_empty())
+        self.front_offset > 0 || self.outbox.front().is_some_and(|f| f.bytes.acquired)
     }
 
     fn paces_history(&self) -> bool {
@@ -1731,6 +1738,22 @@ impl ClientConn {
     ) -> ClientFrameResult {
         if self.transport_closed || self.revoked_at.is_some() || !self.admits(&bytes) {
             return ClientFrameResult::Ignored;
+        }
+        if !self.mouse_marks.is_empty()
+            && let Some(pending) = bytes
+                .scope
+                .and_then(|scope| self.mouse_marks.get_mut(&scope))
+        {
+            if self.marked_bytes.saturating_add(bytes.len()) > default_cap {
+                return ClientFrameResult::Overflow;
+            }
+            self.marked_bytes += bytes.len();
+            pending.push_back(CatchUpFrame {
+                bytes,
+                delta,
+                replacement,
+            });
+            return ClientFrameResult::Queued;
         }
         if let SeedDelta::PaneOutput(key) = delta
             && self.deferred_replays.contains(&key)
@@ -2046,8 +2069,27 @@ impl ClientConn {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+enum InputReply {
+    Headless(ClientId),
+    Mouse {
+        client: ClientId,
+        request_id: u64,
+        mark: bool,
+    },
+    Typing(ClientId),
+    Prompt,
+}
+
 #[derive(Debug)]
 enum ServerEvent {
+    InputWritten {
+        owner: Option<ClientId>,
+        pane_id: PaneId,
+        generation: u64,
+        reply: InputReply,
+        result: io::Result<()>,
+    },
     MediaBarrier {
         client_id: ClientId,
         message: Box<ClientMessage>,
@@ -2296,6 +2338,7 @@ impl ServerEvent {
             Self::MediaBarrier { message, .. } => {
                 serde_json::to_vec(message).map_or(MAX_PTY_INGRESS_BYTES, |bytes| bytes.len())
             }
+            Self::InputWritten { .. } => 0,
             Self::Pty(_, _, _, TerminalPtyEvent::Output(bytes)) => bytes.len(),
             Self::Pty(_, _, _, TerminalPtyEvent::Exited(_) | TerminalPtyEvent::Error(_)) => 0,
             Self::DirectoryListing {
@@ -2502,6 +2545,7 @@ impl SessionServer {
             held_submits: HashMap::new(),
             submit_max_delay: prompt_input::SUBMIT_MAX_DELAY,
             capture_waits: HashMap::new(),
+            input_replies: HashMap::new(),
             controller_relays: Default::default(),
             attachments: attachments::Attachments::default(),
             recordings: recordings::Recordings::new(),
@@ -2901,6 +2945,25 @@ fn encode_control(message: &ServerMessage) -> Option<Arc<EncodedOutput>> {
         Arc::new(EncodedOutput {
             bytes: buf,
             required: message.required_capability(),
+            scope: match message {
+                ServerMessage::Exited {
+                    pane_id,
+                    generation,
+                    local,
+                    ..
+                }
+                | ServerMessage::Resized {
+                    pane_id,
+                    generation,
+                    local,
+                    ..
+                } => Some(PresentationKey {
+                    pane_id: *pane_id,
+                    generation: *generation,
+                    local: *local,
+                }),
+                _ => None,
+            },
             ..Default::default()
         })
     })
@@ -2932,6 +2995,11 @@ fn encode_pane_output(
         .map(|()| {
             Arc::new(EncodedOutput {
                 bytes: buf,
+                scope: Some(PresentationKey {
+                    pane_id,
+                    generation,
+                    local,
+                }),
                 ..Default::default()
             })
         })

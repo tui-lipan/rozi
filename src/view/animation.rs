@@ -756,6 +756,15 @@ pub(crate) fn session_reveal(ctx: &Context<AppRoot>) -> SessionReveal {
     let animations = ctx.state.config.animations;
     let config =
         anim::session_reveal_transition(animations).unwrap_or_else(anim::instant_transition);
+    if changed
+        && desktop_effects(ctx)
+        && (anim::session_wave_enabled(animations) || anim::session_portal_enabled(animations))
+    {
+        // The reveal ticks on paint alone. Rebuild once at its endpoint so an idle session
+        // releases the custom scope and can promote panes again without waiting for input.
+        ctx.link()
+            .send(crate::Msg::SchedulePaintRefresh(config.duration));
+    }
     let motion = ctx
         .state
         .session_reveal_started

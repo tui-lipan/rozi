@@ -244,6 +244,19 @@ pub fn isolate_user_dirs() -> &'static Path {
     scratch_root()
 }
 
+/// Pump the asynchronous mount until startup has delivered the command link.
+pub fn wait_for_command_link(backend: &mut tui_lipan::TestBackend<crate::AppRoot>) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while backend.state().command_link.is_none() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "command link never arrived"
+        );
+        backend.pump().expect("process startup");
+        std::thread::yield_now();
+    }
+}
+
 const LARGE_TEST_STACK: usize = 8 * 1024 * 1024;
 const DEEPER_TEST_STACK: usize = 16 * 1024 * 1024;
 

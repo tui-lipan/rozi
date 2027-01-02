@@ -1435,7 +1435,10 @@ mod tests {
     fn the_usage_count_notice_waits_for_the_welcome_and_says_how_to_opt_out() {
         crate::test_support::on_large_stack(|| {
             crate::test_support::isolate_user_dirs();
+            let _persist = crate::test_support::lock_persisted_state();
             let mut backend = TestBackend::new(AppRoot::default());
+            // Closing the card needs the command link to defer the notice behind the reminder.
+            crate::test_support::wait_for_command_link(&mut backend);
             backend.state_mut().current_mut().session_attached = true;
             backend.state_mut().tutorial = Some(crate::state::TutorialState::welcome());
             backend.dispatch(Msg::UsageCountNotice).unwrap();
@@ -1453,7 +1456,10 @@ mod tests {
             backend.dispatch(Msg::CloseWelcome).unwrap();
             assert!(!crate::ops::usage_count::notice_recorded_for_test());
             backend.state_mut().replaceable_toasts.clear();
-            backend.dispatch(Msg::UsageCountNotice).unwrap();
+            backend.advance(std::time::Duration::from_secs_f64(
+                crate::pane::pty_events::ANNOUNCEMENT_TOAST_SECS,
+            ));
+            backend.pump().expect("deliver the deferred usage notice");
             assert!(
                 crate::ops::usage_count::notice_recorded_for_test(),
                 "showing the notice records it as shown"

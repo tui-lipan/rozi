@@ -491,6 +491,10 @@ prompt.
 never types into a blocked agent, which could answer an approval dialog. It also refuses a working
 agent unless you pass `--allow-working`.
 
+Pipe a prompt with `rozi agents prompt --target 3 --stdin`. As with `agents ask --stdin`, the
+CLI reads up to 64 KiB of UTF-8 text and trims trailing whitespace. To send the literal text
+`--stdin`, use `rozi agents prompt --target 3 -- --stdin`.
+
 Use `--wait turn` to wait until the submitted turn ends or requires intervention. It resolves on
 `blocked`, `done`, `error`, or `idle`, after the agent leaves its initial outcome state.
 `working` keeps waiting. The reply carries the ordinary state and reason, for example `blocked`
@@ -624,8 +628,9 @@ so an agent can run it as a background command, end its turn, and be notified wi
 it arrives. The request id goes to stderr as soon as it is asked; if the wait fails or the process
 is killed, the request and its answer stay in the session, so collect it with `agents await <ID>` or
 `agents request <ID>` (find lost ids with `agents requests --outgoing`) rather than asking again.
-When the answer is not the agent's reply (see below) or not all of it, a note on stderr says so;
-`--require-reply` makes that exit 3.
+A note on stderr flags fallback answers and incomplete text. With `--require-reply`, both
+`ask --wait` and `await` exit 3 if the request finishes without an explicit `agents reply`,
+including when the request fails or is cancelled.
 
 If the agent shows a folder-trust or sign-in prompt before it has the request, `ask --wait` and
 `await` can fail with `agent-blocked` under the same rules as `agents wait`. The request stays
@@ -702,7 +707,7 @@ explicit reply from the agent can still answer the question.
 | `active` | Typed into the agent, or promised a later reply; `reason` says which. |
 | `answered` | `response` holds the answer. The first answer stands; a different reply is refused with `conflict`. |
 | `failed` | Delivery failed, the pane closed or was replaced, or the target could no longer answer from its original conversation. `reason` gives the cause. |
-| `cancelled` | Cancelled by whoever asked, or the asking agent left or changed conversation before delivery. |
+| `cancelled` | Whoever asked cancelled it, the asking agent left or changed conversations, or rozi lost confirmation of the asker's conversation for ten seconds before delivery. |
 
 JSON gives each request that was typed in its `delivered_at_unix_ms`; a request cancelled after
 that says so in its `reason`, since the agent may still act on it. The optional `delivery` field

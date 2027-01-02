@@ -1553,6 +1553,7 @@ fn reply_later_keeps_pointer_digests_protected_from_pruning_until_the_agent_stop
             launch: 0,
             depth: 1,
             asked: Instant::now(),
+            asker_unconfirmed_since: None,
             later: false,
             delivered_order: None,
         });
@@ -2347,6 +2348,88 @@ fn a_promised_answer_survives_a_switch_back_in_either_update_order() {
     }
 }
 
+#[test]
+fn a_queued_question_survives_a_brief_disagreement_about_the_asker() {
+    let mut rig = Rig::new(&[2, 3]);
+    let (client, _stream) = attach_client(&mut rig.server);
+    rig.report(3, protocol::AgentState::Working, "original");
+    publish_rows(&mut rig, client, vec![agent_row("original", true)]);
+    rig.set_state(2, DetectedAgentState::Working);
+    let request = rig.ask(Some(3), 2, "Check this.");
+    assert_eq!(request.state, AgentRequestState::Queued);
+    assert_eq!(request.from_native_session.as_deref(), Some("original"));
+
+    // The target becomes ready before the hook and published row agree again.
+    rig.report(3, protocol::AgentState::Working, "other");
+    rig.set_state(2, DetectedAgentState::Idle);
+    rig.server.pump_agent_requests();
+    let queued = rig.request(&request.id);
+    assert_eq!(
+        queued.state,
+        AgentRequestState::Queued,
+        "{:?}",
+        queued.reason
+    );
+    assert_eq!(queued.from_native_session, request.from_native_session);
+
+    rig.report(3, protocol::AgentState::Working, "original");
+    rig.server.pump_agent_requests();
+    assert_eq!(rig.request(&request.id).state, AgentRequestState::Active);
+    assert!(rig.typed_into(2, &request.id));
+}
+
+#[test]
+fn a_queued_question_binds_to_the_askers_first_known_conversation_and_cancels_on_change() {
+    let mut rig = Rig::new(&[2, 3]);
+    rig.set_state(2, DetectedAgentState::Working);
+    let request = rig.ask(Some(3), 2, "Check this.");
+    assert_eq!(request.from_native_session, None);
+    rig.move_to(3, "original");
+    rig.server.pump_agent_requests();
+    assert_eq!(
+        rig.request(&request.id).from_native_session.as_deref(),
+        Some("original")
+    );
+    rig.move_to(3, "different");
+    rig.set_state(2, DetectedAgentState::Idle);
+    rig.server.pump_agent_requests();
+    let cancelled = rig.request(&request.id);
+    assert_eq!(cancelled.state, AgentRequestState::Cancelled);
+    assert_eq!(
+        cancelled.reason.as_deref(),
+        Some("the asking agent moved to another conversation")
+    );
+    assert_eq!(cancelled.delivered_at_unix_ms, None);
+}
+
+#[test]
+fn an_unconfirmed_asker_cannot_hold_up_the_queue_indefinitely() {
+    let mut rig = Rig::new(&[2, 3]);
+    let (client, _stream) = attach_client(&mut rig.server);
+    publish_rows(&mut rig, client, vec![agent_row("original", true)]);
+    rig.set_state(2, DetectedAgentState::Working);
+    let request = rig.ask(Some(3), 2, "Check this.");
+    let next = rig.ask(None, 2, "Next.");
+    let mut row = agent_row("original", true);
+    row.native_session = None;
+    publish_rows(&mut rig, client, vec![row]);
+    rig.set_state(2, DetectedAgentState::Idle);
+    rig.server.pump_agent_requests();
+    assert_eq!(rig.request(&request.id).state, AgentRequestState::Queued);
+    assert_eq!(rig.request(&next.id).state, AgentRequestState::Queued);
+
+    let stored = rig.server.agent_requests.get_mut(&request.id).unwrap();
+    *stored.asker_unconfirmed_since.as_mut().unwrap() -= SWITCH_WINDOW;
+    rig.server.pump_agent_requests();
+    let cancelled = rig.request(&request.id);
+    assert_eq!(cancelled.state, AgentRequestState::Cancelled);
+    assert_eq!(
+        cancelled.reason.as_deref(),
+        Some("could not confirm the asking agent's conversation")
+    );
+    assert_eq!(rig.request(&next.id).state, AgentRequestState::Active);
+}
+
 /// While a publisher and the agent's own report disagree about the conversation on screen, a
 /// request owed in the current turn stays tied to that turn instead of becoming a promised answer.
 #[test]
@@ -2493,16 +2576,6 @@ fn a_locked_or_replaced_target_is_never_typed_into() {
     // Asked by the agent about to be replaced, so nobody is left to receive the answer.
     let orphan = rig.ask(Some(3), 2, "orphan");
     assert_eq!(orphan.state, AgentRequestState::Queued);
-    // Asked from a conversation its agent has since left.
-    let moved = rig.ask(Some(3), 2, "moved");
-    rig.server
-        .agent_requests
-        .info_mut(&moved.id)
-        .unwrap()
-        .from_native_session = Some("another conversation".into());
-    rig.server.pump_agent_requests();
-    assert_eq!(rig.request(&moved.id).state, AgentRequestState::Cancelled);
-    assert_eq!(rig.request(&orphan.id).state, AgentRequestState::Queued);
     let pane = rig.server.panes.get_mut(&3).unwrap();
     pane.runtime.agent_launch += 1;
     pane.agent.sync_references(&pane.runtime);
@@ -3444,6 +3517,7 @@ fn answered_requests_with_slots(count: usize) -> AgentRequestStore {
             launch: 0,
             depth: 1,
             asked: Instant::now(),
+            asker_unconfirmed_since: None,
             later: false,
             delivered_order: Some(pane as u64 + 1),
         });
@@ -3998,6 +4072,7 @@ fn summaries_keep_conversation_openers_and_eviction_marks_remaining_requests() {
             launch: 0,
             depth: 1,
             asked: Instant::now(),
+            asker_unconfirmed_since: None,
             later: false,
             delivered_order: None,
         });
@@ -4041,6 +4116,7 @@ fn summaries_keep_conversation_openers_and_eviction_marks_remaining_requests() {
         launch: 0,
         depth: 1,
         asked: Instant::now(),
+        asker_unconfirmed_since: None,
         later: false,
         delivered_order: None,
     });
@@ -4160,6 +4236,7 @@ fn attached_control_lists_retained_requests_but_refuses_caller_relative_directio
             launch: 0,
             depth: 1,
             asked: Instant::now(),
+            asker_unconfirmed_since: None,
             later: false,
             delivered_order: None,
         });

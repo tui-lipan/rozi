@@ -42,8 +42,7 @@ const UNDETECTED_TURN: Duration = Duration::from_secs(60);
 /// checked for having taken it at all. A program still starting, or busy redrawing, can drop
 /// what is typed into it without a trace.
 const DELIVERY_CHECK: Duration = Duration::from_secs(10);
-/// How long the launch that took a request may switch conversations with its published row and
-/// its own report naming different ones, before the turn gives up on the request.
+/// How long to wait for an agent's conversation to be confirmed again during a switch.
 const SWITCH_WINDOW: Duration = Duration::from_secs(10);
 /// Why a turn's request fails when its agent's row and its own report never agree.
 const UNSETTLED_SWITCH: &str =
@@ -176,6 +175,8 @@ struct StoredRequest {
     depth: usize,
     /// When it was asked, for how long it has waited.
     asked: Instant,
+    /// When we lost confirmation of the conversation that asked this queued question.
+    asker_unconfirmed_since: Option<Instant>,
     /// Its agent will reply after the turn it was delivered in, so that turn's end does not
     /// answer it from the terminal.
     later: bool,
@@ -411,6 +412,12 @@ enum Answering {
     Contradicted,
 }
 
+enum RequesterStatus {
+    Present,
+    Unconfirmed,
+    Gone(String),
+}
+
 /// Whether a queued request can be typed into its target now.
 enum Readiness {
     Ready(protocol::AgentState),
@@ -477,7 +484,7 @@ impl AgentRequestStore {
     fn note_delivery(&mut self, id: &str) {
         self.next_delivery = self.next_delivery.saturating_add(1);
         let order = self.next_delivery;
-        if let Some(stored) = self.requests.iter_mut().find(|stored| stored.info.id == id) {
+        if let Some(stored) = self.get_mut(id) {
             stored.delivered_order = Some(order);
         }
     }
@@ -615,6 +622,10 @@ impl AgentRequestStore {
         self.requests.iter().find(|stored| stored.info.id == id)
     }
 
+    fn get_mut(&mut self, id: &str) -> Option<&mut StoredRequest> {
+        self.requests.iter_mut().find(|stored| stored.info.id == id)
+    }
+
     pub(super) fn mark_read(
         &mut self,
         target: &protocol::AgentRef,
@@ -660,15 +671,12 @@ impl AgentRequestStore {
 
     fn info_mut(&mut self, id: &str) -> Option<&mut AgentRequestInfo> {
         self.revision += 1;
-        self.requests
-            .iter_mut()
-            .find(|stored| stored.info.id == id)
-            .map(|stored| &mut stored.info)
+        self.get_mut(id).map(|stored| &mut stored.info)
     }
 
     /// Note the agent launch request `id` is answered from. Clients are not shown it.
     fn set_launch(&mut self, id: &str, launch: u64) {
-        if let Some(stored) = self.requests.iter_mut().find(|stored| stored.info.id == id) {
+        if let Some(stored) = self.get_mut(id) {
             stored.launch = launch;
         }
     }
@@ -1299,6 +1307,7 @@ impl SessionServer {
             launch,
             depth,
             asked: Instant::now(),
+            asker_unconfirmed_since: None,
             later: false,
             delivered_order: None,
         });
@@ -2795,13 +2804,18 @@ impl SessionServer {
             else {
                 continue;
             };
-            if let Some(reason) = self.requester_gone(&id) {
+            let requester = self.requester_status(&id, now);
+            if let RequesterStatus::Gone(reason) = requester {
                 let info = self.agent_requests.info_mut(&id).expect("queued above");
                 settle(info, AgentRequestState::Cancelled, Some(reason));
                 continue;
             }
             let readiness = match self.request_readiness(&id, now) {
-                Readiness::Ready(_) | Readiness::Wait(_) if waiting_targets.contains(&to) => {
+                failed @ Readiness::Fail(_) => failed,
+                _ if matches!(requester, RequesterStatus::Unconfirmed) => {
+                    Readiness::Wait("waiting to confirm the asking agent's conversation".into())
+                }
+                _ if waiting_targets.contains(&to) => {
                     Readiness::Wait("waiting for an earlier request to this agent".into())
                 }
                 Readiness::Wait(reason) => self
@@ -2917,24 +2931,57 @@ impl SessionServer {
         Some(state)
     }
 
-    /// Why a queued request's asking agent can no longer receive its answer. A conversation not
-    /// known when it asked is the one it is first seen in.
-    fn requester_gone(&mut self, id: &str) -> Option<String> {
-        let info = &self.agent_requests.get(id)?.info;
-        if info.no_reply {
-            return None;
+    /// Keep a queued question bound to the conversation that asked it. A publisher and
+    /// the agent's own report can temporarily disagree, even within a single turn.
+    fn requester_status(&mut self, id: &str, now: Instant) -> RequesterStatus {
+        let stored = self.agent_requests.get(id).expect("queued request");
+        let info = &stored.info;
+        let Some(from) = info.from.as_ref().filter(|_| !info.no_reply) else {
+            return RequesterStatus::Present;
+        };
+        let runtime = match self.request_agent(from) {
+            Ok(runtime) => runtime,
+            Err(reason) => {
+                return RequesterStatus::Gone(format!("the asking agent is gone: {reason}"));
+            }
+        };
+        let current = self.answering_session(&runtime.reference);
+        let unconfirmed = stored.asker_unconfirmed_since.is_some();
+        match (&info.from_native_session, &current) {
+            (Some(expected), Some(session)) if expected != session => {
+                return RequesterStatus::Gone(
+                    "the asking agent moved to another conversation".into(),
+                );
+            }
+            (Some(_), None) => {
+                // A missing confirmation must neither let a mid-turn delivery through nor
+                // hold up the target's queue forever.
+                let window = self.agent_requests.switch_window;
+                let request = self.agent_requests.get_mut(id).expect("queued request");
+                let since = request.asker_unconfirmed_since.get_or_insert(now);
+                return if now.duration_since(*since) < window {
+                    RequesterStatus::Unconfirmed
+                } else {
+                    RequesterStatus::Gone(
+                        "could not confirm the asking agent's conversation".into(),
+                    )
+                };
+            }
+            (None, Some(_)) => {
+                self.agent_requests
+                    .info_mut(id)
+                    .expect("queued request")
+                    .from_native_session = current;
+            }
+            _ => {}
         }
-        let from = info.from.as_ref()?;
-        if let Err(reason) = self.request_agent(from) {
-            return Some(format!("the asking agent is gone: {reason}"));
+        if unconfirmed {
+            self.agent_requests
+                .get_mut(id)
+                .expect("queued request")
+                .asker_unconfirmed_since = None;
         }
-        let native_session = self.answering_session(from);
-        if info.from_native_session.is_none() {
-            self.agent_requests.info_mut(id)?.from_native_session = native_session;
-            return None;
-        }
-        (native_session != info.from_native_session)
-            .then(|| "the asking agent moved to another conversation".into())
+        RequesterStatus::Present
     }
 
     /// The current runtime of `agent`, or why it is gone.

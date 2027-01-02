@@ -58,6 +58,15 @@ pub(crate) fn captured_screen(agent: &str, name: &str) -> String {
         .screen
 }
 
+/// The reported Google AI Pro wording on the captured Antigravity quota screen.
+/// Keep this derived case separate from the live captures.
+pub(crate) fn antigravity_pro_quota() -> String {
+    captured_screen("antigravity", "usage-limit").replace(
+        "Individual quota reached. Please upgrade your subscription to increase your limits.",
+        "You've reached your Google AI Pro quota limit.",
+    )
+}
+
 /// Every fixture file in the corpus, as `(agent id, parsed fixture)`.
 fn fixtures() -> Vec<(String, Fixture)> {
     let mut found = Vec::new();

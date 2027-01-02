@@ -565,13 +565,10 @@ builds. Report producer ring files separately. Use `/proc/PID/io` read-byte delt
 check that the client stopped copying pixels. Keep these diagnostics separate from wire-tap CPU
 samples and retain process start identities alongside counters.
 
-## Session responsiveness regression suite
+## Session responsiveness
 
-`tools/bench/session-responsiveness.py` runs isolated end-to-end responsiveness scenarios against
-already-built release `rozi` (and optionally `rozi-desktop`) binaries on Linux. Every command
-passes `--runtime-dir` first inside a private temporary root with private `HOME`/`XDG_RUNTIME_DIR`
-so live sessions and the live desktop are never touched. Output is one JSON report; a content or
-checksum mismatch exits non-zero.
+Run these scenarios on Linux with release builds. The script starts a private session for
+each scenario and writes one JSON report. A missing probe or content mismatch fails the run.
 
 ```sh
 cargo build --locked --release
@@ -580,27 +577,18 @@ python3 tools/bench/session-responsiveness.py target/release/rozi \
   --desktop desktop/target/release/rozi-desktop
 ```
 
-Select one scenario with `--scenario NAME` (`idle_terminal`, `cross_pane_flood`,
-`paste_nonreading_raw`, `continuous_resize`, `deep_history_attach`, `desktop_input_to_frame`).
+Use `--scenario NAME` to select one or more cases. Omit `--desktop` to skip the desktop case.
 
-- **Terminal boundary (`host_tty_bytes_submitted`)**: attaches `rozi` inside a Python-owned
-  `pty.openpty()` master, writes single keys, and timestamps each probe's disjoint-alphabet token
-  on the PTY master read (and `\x1b[?2026l` when emitted; an unterminated `\x1b[?2026h` frame
-  never counts as visible). This measures bytes submitted by the client to the host PTY, not host
-  terminal emulator or GPU scanout.
-- **Desktop boundary (`compositor_pixel_presentation`)**: attaches `rozi-desktop` inside a private
-  headless `sway` (`WLR_BACKENDS=headless`, private `XDG_RUNTIME_DIR`), injects keys with `wtype`,
-  and polls `grim -t ppm` on a small pane crop for high-contrast color flips alongside `capture-ui`
-  and `metrics --format json`. Input timing includes `wtype` startup, pixel timing is quantized by
-  the reported `grim_capture_overhead_us`, and `rozi-desktop` currently leaves
-  `terminal_graphics.frames_written` at zero without native desktop frame instrumentation.
-- **Workload checks**: `cross_pane_flood` verifies zero lost tokens and live flood completion;
-  `paste_nonreading_raw` sends a 64 KiB bracketed paste to a raw-mode pane that reads only the
-  first byte to prove delivery reached its PTY before holding stdin unread, probes a second pane
-  (reporting `raw_first_byte_observed`, `released_by_watchdog`, and `completed_while_raw_blocked`
-  with a 2.5 s watchdog release), and verifies the exact 65,536-byte SHA-256 including that first
-  byte; `continuous_resize` confirms one distinct narrowed geometry (`104x32`) before sweeping host
-  PTY dimensions across 4 populated panes with wrapping lines, verifies return to the initial
-  `160x48` geometry, and checks full scrollback SHA-256 parity; `deep_history_attach` attaches a
-  second client to 4 panes × 5,000 rows while probing client 1 and verifies full scrollback SHA-256
-  parity.
+| Scenario | What to look for |
+| --- | --- |
+| `idle_terminal` | Measure single keys in an idle session as a reference. |
+| `cross_pane_flood` | Type while another pane writes continuously. Check the slowest keys and the queue depths. |
+| `paste_nonreading_raw` | Paste 64 KiB. Once the program reads the first byte it stops reading until the probes in a second pane finish. Check `completed_while_raw_blocked`. A stalled session can still pass the checksum after the 2.5 s watchdog releases the reader. |
+| `continuous_resize` | Narrow four panes from a 160×48 terminal to 104×32, sweep through 45 sizes and return to 160×48. Check that the panes changed size and the wrapped history still matches. |
+| `deep_history_attach` | Attach a follower to four panes with 5,000 lines each. Compare the first client's key latency with the idle case. The three background panes must match the generated history on both clients. |
+| `desktop_input_to_frame` | Type into a private headless Sway session and check the color under the probe with `grim`. Requires `sway`, `swaymsg`, `wtype` and `grim`. |
+
+Terminal timing ends when the host PTY receives the probe text and, for synchronized updates,
+the end of the frame. The host terminal still has to draw it. Desktop timing includes starting
+`wtype` and waiting for a compositor capture. Read `grim_capture_overhead_us` alongside the
+result. Neither measurement includes physical display scanout.

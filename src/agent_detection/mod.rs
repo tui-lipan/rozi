@@ -544,23 +544,20 @@ fn usage_limit_reset(warning: &str) -> Option<String> {
         let time = time.split_once(" · ").map_or(time, |(time, _)| time);
         return crate::session::protocol::clean_pane_text(time, 80);
     }
-    if let Some((_, delay)) = warning
+    let joined = warning
         .lines()
-        .find_map(|line| line.split_once("Resets in "))
-    {
+        .take_while(|line| !line.starts_with(['›', '>']))
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if let Some((_, delay)) = joined.split_once("Resets in ") {
         let delay = delay.split_once(". ").map_or(delay, |(delay, _)| delay);
         return crate::session::protocol::clean_pane_text(
             &format!("in {}", delay.trim().trim_end_matches('.')),
             80,
         );
     }
-    let joined = warning
-        .lines()
-        .take_while(|line| !line.starts_with('›'))
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
     let (_, rest) = joined.split_once("try again at ")?;
     let time = rest.split_once(". ").map_or(rest, |(time, _)| time);
     crate::session::protocol::clean_pane_text(time.trim_end_matches('.'), 80)
@@ -1008,14 +1005,45 @@ https://chatgpt.com/settings/usage to purchase more credits or try again at Nov 
     /// below the warning, which then says nothing about the agent, though it is still in the footer.
     #[test]
     fn antigravity_quota_counts_only_above_the_composer() {
-        let divider = "─".repeat(60);
-        let later = format!(
-            "> hello there\n\n⚠ Individual quota reached. Please upgrade your subscription to increase your limits. Resets in 2h17m49s.\n\n> try again\n\n  Hello!\n{divider}\n>\n{divider}\n? for shortcuts"
+        let catalog = catalog();
+        let agy = catalog.by_id("antigravity").unwrap();
+        let pro = fixtures::antigravity_pro_quota();
+        for live in [
+            fixtures::captured_screen("antigravity", "usage-limit"),
+            pro.clone(),
+            pro.replace("Pro quota", "Pro\nquota")
+                .replace("Resets in", "Resets\nin"),
+        ] {
+            let observed = observe(&catalog, agy, &live, "");
+            assert_eq!(observed.state, Some(DetectedAgentState::Blocked));
+            assert!(blocked_screen_outranks_reports(agy, &live, ""));
+            let notice = observed.usage_limit.unwrap();
+            assert_eq!(notice.sighting.reset.as_deref(), Some("in 2h17m49s"));
+            let reset = LimitClock {
+                now: notice.sighting.seen + std::time::Duration::from_secs(8_269),
+                sighting: Some(&notice.sighting),
+            };
+            assert_eq!(notice.lifts_at, Some(reset.now));
+            assert!(
+                screen_block_parts(agy, &live, &definition::footer_text(&live), "", reset)
+                    .is_none()
+            );
+
+            let later = live.replacen("\n─", "\n> try again\n\n  Hello!\n─", 1);
+            assert_eq!(
+                detect_state("antigravity", &later, ""),
+                Some(DetectedAgentState::Idle)
+            );
+            assert!(!blocked_screen_outranks_reports(agy, &later, ""));
+        }
+
+        let no_reset = pro.replace(
+            "Google AI Pro quota limit. Resets in 2h17m49s.",
+            "quota limit.",
         );
-        assert_eq!(
-            detect_state("antigravity", &later, ""),
-            Some(DetectedAgentState::Idle)
-        );
+        let blocker = observe(&catalog, agy, &no_reset, "").blocker.unwrap();
+        assert!(blocker.is_usage_limit());
+        assert_eq!(blocker.reset, None);
     }
 
     /// Narrow panes wrap Codex's warning, composer, and status chrome past the 8-row footer and

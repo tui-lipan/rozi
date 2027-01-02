@@ -1761,6 +1761,75 @@ fn a_request_asked_now_is_typed_in_mid_turn_unless_that_is_unsafe() {
     );
 }
 
+#[test]
+fn antigravity_pro_quota_interrupts_a_pending_request_await() {
+    let mut rig = Rig::new(&[3]);
+    let (client, mut stream) = add_client(&mut rig.server);
+    stream
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    let agents = rig.server.settings.agents.clone();
+    let pane = rig.server.panes.get_mut(&3).unwrap();
+    pane.agent.identity = Some("antigravity".into());
+    pane.runtime.detected_agent.as_mut().unwrap().agent =
+        agents.by_id("antigravity").unwrap().identity.clone();
+    pane.agent.sync_references(&pane.runtime);
+    let request = rig.ask(None, 3, "Review this.");
+    assert_eq!(request.state, AgentRequestState::Active);
+    let reply = ReplyTo::Headless {
+        capabilities: protocol::Capabilities::current(),
+        effective_protocol: PROTOCOL_VERSION,
+        permission: protocol::Permission::View,
+    };
+    assert!(
+        rig.server
+            .register_request_await(client, None, &request.id, None, reply.clone())
+            .is_none()
+    );
+
+    // The program reports an error while the screen says when its quota resets.
+    let screen = crate::agent_detection::fixtures::antigravity_pro_quota();
+    let pane = rig.server.panes.get_mut(&3).unwrap();
+    pane.screen_mut().resize(24, 80);
+    pane.screen_mut().set_program_status_enabled(true);
+    pane.screen_mut()
+        .process_bytes(b"\x1b]7501;state=error:app=agy\x07");
+    pane.screen_mut()
+        .process_bytes(screen.replace('\n', "\r\n").as_bytes());
+    pane.runtime.detected_agent =
+        super::super::runtime::derive_detected_agent(pane, Some(&agents), None, None, false);
+    rig.server.sync_pane_runtime(None, 3, 1);
+    assert!(
+        !rig.server.holds_agent_wait(client),
+        "the quota must release the wait"
+    );
+    let runtime = rig.server.current_agent_runtime(&request.to).unwrap();
+    assert_eq!(runtime.state, protocol::AgentState::Error);
+    assert_eq!(
+        runtime.usage_limit().unwrap().reset.as_deref(),
+        Some("in 2h17m49s")
+    );
+    rig.server.flush_clients();
+    let ServerMessage::SessionControlResult { response, .. } =
+        protocol::read_frame(&mut stream).unwrap()
+    else {
+        panic!("expected an await result")
+    };
+    assert_eq!(response.code, Some(ControlErrorCode::AgentBlocked));
+    assert!(response.error.unwrap().contains("resets in 2h17m49s"));
+    assert_eq!(rig.request(&request.id).state, AgentRequestState::Active);
+
+    // A second ask sees the limit immediately and keeps its place until the reset.
+    let queued = rig.ask(None, 3, "And the tests?");
+    assert_eq!(queued.state, AgentRequestState::Queued);
+    let response = rig
+        .server
+        .register_request_await(client, None, &queued.id, None, reply)
+        .expect("an existing quota warning must refuse the wait immediately");
+    assert_eq!(response.code, Some(ControlErrorCode::AgentBlocked));
+    assert!(response.error.unwrap().contains("resets in 2h17m49s"));
+}
+
 /// A usage limit is a notice, not a dialog: a request asked now still reaches the composer. But
 /// nothing answers it before the reset, which can be hours away, so its await says so at once.
 #[test]

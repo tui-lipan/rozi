@@ -83,10 +83,11 @@ Rozi matches a branch to the remote branch most likely to hold its PR, using the
 remote, upstream, and push mode. When a branch pushes to the remote it tracks, a differently named
 upstream branch is used unless `push.default` is `current` or `matching`. Otherwise rozi uses the
 branch's own name on its push remote.
-For same-named branches, rozi uses the newest matching PR; a PR from a repository other than the
-push remote is matched only when its head commit matches the local branch. Merged and closed PRs also require a matching head commit,
-so reusing a branch for new commits clears its old terminal status. Open and draft PRs stay
-associated when the local branch is ahead, but CI waits for a matching commit.
+For same-named branches, rozi uses the newest matching PR. A merged PR still shows when your
+checkout is on an earlier commit in that PR. New commits on a reused branch clear the old
+merged status. A PR closed without merging or from a different repository than the push remote
+requires an exact head commit match. Open and draft PRs stay associated when the local branch
+is ahead, but CI waits for a matching commit.
 Other hosting providers currently have no PR integration.
 
 While the Worktrees sidebar is visible, work status refreshes about once a minute. `Ctrl+R` in the

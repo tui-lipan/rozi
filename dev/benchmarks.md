@@ -564,3 +564,32 @@ adding each name's size overstates storage. Include files under
 builds. Report producer ring files separately. Use `/proc/PID/io` read-byte deltas per frame to
 check that the client stopped copying pixels. Keep these diagnostics separate from wire-tap CPU
 samples and retain process start identities alongside counters.
+
+## Session responsiveness
+
+Run these scenarios on Linux with release builds. The script starts a private session for
+each scenario and writes one JSON report. A missing probe or content mismatch fails the run.
+
+```sh
+cargo build --locked --release
+cargo build --locked --release --manifest-path desktop/Cargo.toml
+python3 tools/bench/session-responsiveness.py target/release/rozi \
+  --desktop desktop/target/release/rozi-desktop
+```
+
+Use `--scenario NAME` to select one or more cases. Omit `--desktop` to skip the desktop case.
+Use `--probes N` to send N keys in each selected scenario. The default is 30.
+
+| Scenario | What to look for |
+| --- | --- |
+| `idle_terminal` | Measure single keys in an idle session as a reference. |
+| `cross_pane_flood` | Type while another pane writes continuously. Check the slowest keys and the queue depths. |
+| `paste_nonreading_raw` | Paste 64 KiB. Once the program reads the first byte it stops reading until the probes in a second pane finish. If a probe stalls for 2.5 s, the harness releases the reader and records a failure even if the checksum passes. |
+| `continuous_resize` | Narrow four panes from a 160×48 terminal to 104×32, sweep through at least 45 sizes and return to 160×48. Check that the panes changed size and the wrapped history still matches. |
+| `deep_history_attach` | Attach a follower to four panes with 5,000 lines each. Compare the first client's key latency with the idle case. The three background panes must match the generated history on both clients. |
+| `desktop_input_to_frame` | Type into a private headless Sway session and check the color under the probe with `grim`. Requires `sway`, `swaymsg`, `wtype` and `grim`. |
+
+Terminal timing ends when the host PTY receives the probe text and, for synchronized updates,
+the end of the frame. The host terminal still has to draw it. Desktop timing includes starting
+`wtype` and waiting for a compositor capture. Read `grim_capture_overhead_us` alongside the
+result. Neither measurement includes physical display scanout.

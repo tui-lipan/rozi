@@ -564,7 +564,12 @@ impl SessionServer {
         let inline = pty
             .write_with(bytes, move |result| {
                 let Some(reply) = reply else { return };
-                if result.is_ok() && matches!(reply, InputReply::Typing(_)) {
+                if matches!(reply, InputReply::Typing(_))
+                    && result
+                        .as_ref()
+                        .err()
+                        .is_none_or(|error| error.kind() == io::ErrorKind::ConnectionAborted)
+                {
                     return;
                 }
                 // A completion adds no payload. Even a full output queue accepts it.
@@ -604,6 +609,11 @@ impl SessionServer {
         reply: InputReply,
         error: Option<control::ControlResponse>,
     ) {
+        let key = PresentationKey {
+            pane_id,
+            generation,
+            local: owner.is_some(),
+        };
         match reply {
             InputReply::Headless(client) => {
                 if let Some(reply) = self.input_replies.remove(&client) {
@@ -617,59 +627,88 @@ impl SessionServer {
                     }
                 }
             }
+            InputReply::Marked { client, token } => {
+                let message = error.map_or(ServerMessage::InputMarked { token }, Self::input_error);
+                self.finish_mark(client, key, reply, message);
+            }
             InputReply::Mouse {
                 client,
                 request_id,
                 mark,
             } => {
-                self.enqueue(
-                    client,
-                    Target::Sender,
-                    ServerMessage::SendMouseResult {
-                        request_id,
-                        response: error.unwrap_or_else(control::ControlResponse::empty),
-                    },
-                );
-                let cap = self.max_backlog;
-                let key = PresentationKey {
-                    pane_id,
-                    generation,
-                    local: owner.is_some(),
+                let message = ServerMessage::SendMouseResult {
+                    request_id,
+                    response: error.unwrap_or_else(control::ControlResponse::empty),
                 };
-                if mark
-                    && let Some(conn) = self.client_mut(client)
-                    && let Some(frames) = conn.mouse_marks.remove(&key)
-                {
-                    for frame in frames {
-                        conn.marked_bytes -= frame.bytes.len();
-                        if conn.push_delta_inner(frame.bytes, frame.delta, cap, frame.replacement)
-                            == ClientFrameResult::Overflow
-                        {
-                            self.remove_client(client);
-                            break;
-                        }
-                    }
+                if mark {
+                    self.finish_mark(client, key, reply, message);
+                } else {
+                    self.enqueue(client, Target::Sender, message);
                 }
             }
             InputReply::Typing(client) => {
                 if let Some(response) = error {
-                    self.input_error(client, response);
+                    self.enqueue(client, Target::Sender, Self::input_error(response));
                 }
             }
             InputReply::Prompt => self.finish_prompt_paste(pane_id, generation, error),
         }
     }
 
-    pub(super) fn input_error(&mut self, client: ClientId, response: control::ControlResponse) {
-        self.enqueue(
-            client,
-            Target::Sender,
-            ServerMessage::Error {
-                code: "conflict".into(),
-                message: response.error.unwrap_or_default(),
-                peer: None,
-            },
-        );
+    pub(super) fn input_error(response: control::ControlResponse) -> ServerMessage {
+        ServerMessage::Error {
+            code: "conflict".into(),
+            message: response.error.unwrap_or_default(),
+            peer: None,
+        }
+    }
+
+    fn finish_mark(
+        &mut self,
+        client: ClientId,
+        key: PresentationKey,
+        reply: InputReply,
+        message: ServerMessage,
+    ) {
+        let cap = self.max_backlog;
+        let Some(conn) = self.client_mut(client) else {
+            return;
+        };
+        let Some(queue) = conn.input_marks.get_mut(&key) else {
+            return;
+        };
+        let Some(mark) = queue
+            .iter_mut()
+            .find(|mark| mark.reply == reply && mark.ready.is_none())
+        else {
+            return;
+        };
+        mark.ready = encode_control(&message);
+        while let Some(mark) = conn
+            .input_marks
+            .get_mut(&key)
+            .and_then(|queue| queue.pop_front_if(|m| m.ready.is_some()))
+        {
+            conn.marked_bytes -= size_of::<InputMark>();
+            if conn.push_delta_inner(mark.ready.unwrap(), SeedDelta::Control, cap, None)
+                == ClientFrameResult::Overflow
+            {
+                self.remove_client(client);
+                return;
+            }
+            for frame in mark.frames {
+                conn.marked_bytes -= frame.bytes.len();
+                if conn.push_after_mark(frame.bytes, frame.delta, cap, frame.replacement)
+                    == ClientFrameResult::Overflow
+                {
+                    self.remove_client(client);
+                    return;
+                }
+            }
+        }
+        if conn.input_marks[&key].is_empty() {
+            conn.input_marks.remove(&key);
+        }
     }
 
     /// Deliver parser effects for a PTY read or a synchronized frame released at attach

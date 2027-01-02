@@ -105,7 +105,7 @@ impl SessionServer {
                 return false;
             }
             let stale = self.held_submits.remove(&pane_id).unwrap();
-            self.cancel_queued_input(pane_id, stale);
+            self.cancel_queued_input(pane_id, stale, None);
             return false;
         }
         true
@@ -159,30 +159,38 @@ impl SessionServer {
                 .is_none_or(|pane| pane.generation != generation)
         {
             let held = self.held_submits.remove(&id).unwrap();
-            self.cancel_queued_input(id, held);
+            self.cancel_queued_input(id, held, error);
         } else {
             held.output = self.panes[&id].output_sequence;
             held.pasted = Some(Instant::now());
         }
     }
 
-    fn cancel_queued_input(&mut self, id: PaneId, held: HeldSubmit) {
+    fn cancel_queued_input(
+        &mut self,
+        id: PaneId,
+        held: HeldSubmit,
+        error: Option<ControlResponse>,
+    ) {
+        let reason = error.unwrap_or_else(|| {
+            ControlResponse::error_with(
+                control::ControlErrorCode::PaneNotRunning,
+                "the previous prompt could not be delivered",
+            )
+        });
         for item in held.queued {
-            if let Queued::Input(
-                _,
-                Some(reply @ (InputReply::Typing(_) | InputReply::Headless(_))),
-            ) = item
-            {
-                self.finish_input(
-                    None,
-                    id,
-                    held.generation,
-                    reply,
-                    Some(ControlResponse::error_with(
-                        control::ControlErrorCode::PaneNotRunning,
-                        "the previous prompt could not be delivered",
-                    )),
-                );
+            let Queued::Input(_, Some(reply)) = item else {
+                continue;
+            };
+            match reply {
+                InputReply::Prompt => continue,
+                // On close, only checked sends need a negative answer.
+                InputReply::Typing(_)
+                    if reason.code != Some(control::ControlErrorCode::Conflict) =>
+                {
+                    continue;
+                }
+                _ => self.finish_input(None, id, held.generation, reply, Some(reason.clone())),
             }
         }
     }
@@ -240,11 +248,8 @@ impl SessionServer {
             return;
         };
         let generation = held.generation;
-        if self
-            .submit_input(None, id, generation, &held.enter, false, None)
-            .is_err()
-        {
-            self.cancel_queued_input(id, held);
+        if let Err(error) = self.submit_input(None, id, generation, &held.enter, false, None) {
+            self.cancel_queued_input(id, held, Some(error));
             return;
         }
         while let Some(queued) = held.queued.pop_front() {
@@ -254,7 +259,7 @@ impl SessionServer {
                     let sent = self.submit_input(None, id, generation, &bytes, false, reply);
                     if matches!(reply, Some(InputReply::Prompt)) {
                         let Ok(inline) = sent else {
-                            self.cancel_queued_input(id, held);
+                            self.cancel_queued_input(id, held, sent.err());
                             return;
                         };
                         held.pasted = inline.then(Instant::now);

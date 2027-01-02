@@ -701,31 +701,23 @@ fn read_commands(socket: &mut IpcConnection, pty: &ServerPty) -> io::Result<()> 
                 // relay's own thread. Its peer has already accepted the bytes.
                 // At saturation the next socket read (including EOF) waits for
                 // space in the PTY or cancellation from the output side.
-                let output = Arc::clone(&pty.output);
-                let result = pty.write_with(&bytes, move |result| {
-                    if let Err(error) = result {
-                        output.send(TerminalPtyEvent::Error(error.to_string().into()));
-                    }
-                });
-                if let Err(error) = result {
-                    let result = if error.kind() == io::ErrorKind::WouldBlock {
-                        match &pty.backend {
-                            Backend::Direct(master) => master.write(&bytes),
-                            Backend::Relay(remote) => {
-                                let packet = frame(INPUT, &bytes)?;
-                                let size = packet.len();
-                                remote
-                                    .commands
-                                    .push_blocking_with(packet, size, |_, _| false)
-                                    .map_err(|_| io::Error::other("pane relay closed"))
-                            }
+                // This stream has no write acknowledgements. In particular,
+                // a cancelled write at exit is not a failed spawn.
+                if let Err(error) = pty.write(&bytes)
+                    && error.kind() == io::ErrorKind::WouldBlock
+                {
+                    match &pty.backend {
+                        Backend::Direct(master) => {
+                            let _ = master.write(&bytes);
                         }
-                    } else {
-                        Err(error)
-                    };
-                    if let Err(error) = result {
-                        pty.output
-                            .send(TerminalPtyEvent::Error(error.to_string().into()));
+                        Backend::Relay(remote) => {
+                            let packet = frame(INPUT, &bytes)?;
+                            let size = packet.len();
+                            remote
+                                .commands
+                                .push_blocking_with(packet, size, |_, _| false)
+                                .map_err(|_| io::Error::other("pane relay closed"))?;
+                        }
                     }
                 }
             }
@@ -832,6 +824,18 @@ mod tests {
         pty.kill().unwrap();
         reader.join().unwrap();
         assert_eq!(result.unwrap(), io::ErrorKind::UnexpectedEof);
+    }
+
+    #[test]
+    fn relay_input_racing_exit_cannot_turn_into_a_spawn_failure() {
+        let (events, pty) = spawn("printf final");
+        assert_eq!(result(&events, 7, 1), ("final".into(), 0));
+        let (mut client, socket) = std::os::unix::net::UnixStream::pair().unwrap();
+        client.write_all(&frame(INPUT, b"late").unwrap()).unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        let error = read_commands(&mut IpcConnection::from_unix(socket), &pty).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        assert!(events.try_pop().is_none());
     }
 
     #[test]

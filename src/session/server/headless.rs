@@ -2309,7 +2309,7 @@ impl SessionServer {
         PaneCapture { id, title, content }.into_response()
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(super) fn session_write_input(
         &mut self,
         id: PaneId,
@@ -2468,13 +2468,6 @@ impl SessionServer {
             })?;
         let bytes = Self::encode_mouse_for_pane(pane_id, pane, action)?;
         let inline = self.submit_input(owner, pane_id, generation, &bytes, true, Some(ack))?;
-        if matches!(ack, InputReply::Mouse { mark: true, .. })
-            && let Some(pane) = self
-                .pane_mut(owner, pane_id)
-                .filter(|pane| pane.generation == generation)
-        {
-            pane.output_coalesce_epoch = pane.output_coalesce_epoch.saturating_add(1);
-        }
         if owner.is_none() {
             self.note_human_pane_input(pane_id);
             self.yield_answer_to_typing(pane_id);

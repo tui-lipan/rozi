@@ -204,15 +204,8 @@ impl SessionServer {
             generation,
             local,
         };
-        if mark
-            && self
-                .client(client_id)
-                .is_some_and(|c| c.mouse_marks.contains_key(&key))
-        {
-            return reply(control::ControlResponse::error_with(
-                control::ControlErrorCode::Conflict,
-                "pane has an unconfirmed mouse gesture",
-            ));
+        if mark && let Some(error) = self.mark_refusal(client_id) {
+            return reply(error);
         }
         let ack = InputReply::Mouse {
             client: client_id,
@@ -220,15 +213,58 @@ impl SessionServer {
             mark,
         };
         match self.deliver_mouse_checked(owner, pane_id, Some(generation), action, ack) {
+            Ok(inline) if mark && self.hold_mark(client_id, key, ack, inline) => Vec::new(),
             Ok(true) => reply(control::ControlResponse::empty()),
-            Ok(false) => {
-                if mark && let Some(client) = self.client_mut(client_id) {
-                    client.mouse_marks.insert(key, VecDeque::new());
-                }
-                Vec::new()
-            }
+            Ok(false) => Vec::new(),
             Err(response) => reply(response),
         }
+    }
+
+    fn mark_refusal(&self, id: ClientId) -> Option<control::ControlResponse> {
+        let client = self.client(id)?;
+        (client.marked_bytes.saturating_add(size_of::<InputMark>()) > self.max_backlog).then(|| {
+            control::ControlResponse::error_with(
+                control::ControlErrorCode::Conflict,
+                "pane has a full input queue; retry after pending input finishes",
+            )
+        })
+    }
+
+    /// The mark divides the sender's output. No later independent frame
+    /// can replace one before it, including while the PTY write is pending.
+    fn hold_mark(
+        &mut self,
+        client: ClientId,
+        key: PresentationKey,
+        reply: InputReply,
+        inline: bool,
+    ) -> bool {
+        let owner = key.local.then_some(client);
+        if let Some(pane) = self
+            .pane_mut(owner, key.pane_id)
+            .filter(|p| p.generation == key.generation)
+        {
+            pane.output_coalesce_epoch = pane.output_coalesce_epoch.saturating_add(1);
+        }
+        let Some(conn) = self.client_mut(client) else {
+            return false;
+        };
+        if inline && !conn.input_marks.contains_key(&key) {
+            return false;
+        }
+        conn.marked_bytes += size_of::<InputMark>();
+        conn.input_marks
+            .entry(key)
+            .or_default()
+            .push_back(InputMark {
+                reply,
+                ready: None,
+                frames: VecDeque::new(),
+            });
+        if inline {
+            self.finish_input(owner, key.pane_id, key.generation, reply, None);
+        }
+        true
     }
 
     /// Write a client's pane input, if that client may type into the pane.
@@ -241,37 +277,81 @@ impl SessionServer {
         bytes: &[u8],
         latency_sensitive: bool,
     ) {
+        self.client_input(
+            id,
+            PresentationKey {
+                pane_id,
+                local,
+                generation,
+            },
+            bytes,
+            latency_sensitive,
+            None,
+        );
+    }
+
+    fn client_input(
+        &mut self,
+        id: ClientId,
+        key: PresentationKey,
+        bytes: &[u8],
+        latency_sensitive: bool,
+        token: Option<u64>,
+    ) -> bool {
+        let PresentationKey {
+            pane_id,
+            local,
+            generation,
+        } = key;
         let owner = local.then_some(id);
         let may_operate = if local {
             self.client_attached(id) && !self.client_read_only(id)
         } else {
             self.client_may_input(id)
         };
-        if may_operate {
-            if !local {
-                self.note_human_pane_input(pane_id);
-                if !super::pane_fit::only_presence_reports(bytes) {
-                    self.yield_answer_to_typing(pane_id);
-                }
-                self.end_fit_on_input(id, pane_id, generation, bytes);
+        if !may_operate {
+            return false;
+        }
+        if token.is_some()
+            && let Some(error) = self.mark_refusal(id)
+        {
+            self.enqueue(id, Target::Sender, Self::input_error(error));
+            return false;
+        }
+        if !local {
+            self.note_human_pane_input(pane_id);
+            if !super::pane_fit::only_presence_reports(bytes) {
+                self.yield_answer_to_typing(pane_id);
             }
-            if self.defer_history_input(id, pane_id, local, generation, bytes, latency_sensitive) {
-                return;
-            }
-            if let Err(response) = self.submit_input(
-                owner,
-                pane_id,
-                generation,
-                bytes,
-                latency_sensitive,
-                Some(InputReply::Typing(id)),
-            ) && (response.code == Some(control::ControlErrorCode::Conflict)
-                || self
-                    .live_pane_mut(owner, pane_id, generation)
-                    .is_some_and(|p| p.pty.is_some()))
-            {
+            self.end_fit_on_input(id, pane_id, generation, bytes);
+        }
+        if self.defer_history_input(id, pane_id, local, generation, bytes, latency_sensitive) {
+            return false;
+        }
+        let reply = token.map_or(InputReply::Typing(id), |token| InputReply::Marked {
+            client: id,
+            token,
+        });
+        match self.submit_input(
+            owner,
+            pane_id,
+            generation,
+            bytes,
+            latency_sensitive,
+            Some(reply),
+        ) {
+            Ok(inline) => token.is_some() && !self.hold_mark(id, key, reply, inline),
+            Err(response) => {
                 // In-flight keystrokes for a pane already gone are harmless.
-                self.input_error(id, response);
+                if token.is_some()
+                    || response.code == Some(control::ControlErrorCode::Conflict)
+                    || self
+                        .live_pane_mut(owner, pane_id, generation)
+                        .is_some_and(|p| p.pty.is_some())
+                {
+                    self.enqueue(id, Target::Sender, Self::input_error(response));
+                }
+                false
             }
         }
     }
@@ -1470,26 +1550,35 @@ impl SessionServer {
                 bytes,
                 token,
             } => {
-                let message = ClientMessage::MarkedInput {
-                    pane_id,
-                    local,
-                    generation,
-                    bytes: bytes.clone(),
-                    token,
-                };
-                if self.defer_history_marked_input(client_id, &message) {
+                if self.agent_history.contains_key(&pane_id)
+                    && self.defer_history_marked_input(
+                        client_id,
+                        &ClientMessage::MarkedInput {
+                            pane_id,
+                            local,
+                            generation,
+                            bytes: bytes.clone(),
+                            token,
+                        },
+                    )
+                {
                     return Vec::new();
                 }
-                // The mark divides the pane's output for the sender's wait, so output after it must
-                // not replace independent graphics queued ahead of it, in any outbox or mailbox.
-                if let Some(pane) = self
-                    .pane_mut(local.then_some(client_id), pane_id)
-                    .filter(|pane| pane.generation == generation)
-                {
-                    pane.output_coalesce_epoch = pane.output_coalesce_epoch.saturating_add(1);
+                if self.client_input(
+                    client_id,
+                    PresentationKey {
+                        pane_id,
+                        local,
+                        generation,
+                    },
+                    &bytes,
+                    true,
+                    Some(token),
+                ) {
+                    vec![(Target::Sender, ServerMessage::InputMarked { token })]
+                } else {
+                    Vec::new()
                 }
-                self.accept_pane_input(client_id, pane_id, local, generation, &bytes, true);
-                vec![(Target::Sender, ServerMessage::InputMarked { token })]
             }
             ClientMessage::SendMouse {
                 request_id,

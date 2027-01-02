@@ -1406,9 +1406,12 @@ impl SessionServer {
                 if !client.resync_pending.is_empty()
                     && client.outbox_bytes <= RESYNC_START_BACKLOG
                     && client.resync_pending.iter().any(|key| {
-                        self.panes.get(&key.pane_id).is_some_and(|pane| {
-                            pane.exited.is_none() && pane.generation == key.generation
-                        })
+                        !client
+                            .input_marks
+                            .contains_key(&PresentationKey::from(*key))
+                            && self.panes.get(&key.pane_id).is_some_and(|pane| {
+                                pane.exited.is_none() && pane.generation == key.generation
+                            })
                     })
                 {
                     return true;
@@ -1555,12 +1558,24 @@ impl SessionServer {
                 continue;
             }
             // A pane that exited or respawned since it was shed has nothing left to replay.
-            let stale: Vec<_> = std::mem::take(&mut client.resync_pending)
-                .into_iter()
-                .filter(|key| live.contains(key))
-                .collect();
+            let mut stale = Vec::new();
+            client.resync_pending.retain(|key| {
+                if !live.contains(key) {
+                    return false;
+                }
+                if client
+                    .input_marks
+                    .contains_key(&PresentationKey::from(*key))
+                {
+                    return true;
+                }
+                stale.push(*key);
+                false
+            });
             if stale.is_empty() {
-                client.force_full_vt_resync.clear();
+                client
+                    .force_full_vt_resync
+                    .retain(|key| client.resync_pending.contains(key));
                 continue;
             }
             self.resync_totals.started += 1;

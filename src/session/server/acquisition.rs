@@ -195,7 +195,12 @@ impl ClientConn {
             .iter()
             .flat_map(|s| s.catch_up.iter().map(|f| &f.bytes));
         let (mut bytes, mut files) = (self.acquisitions.bytes, self.acquisitions.files);
-        let marked = self.mouse_marks.values().flatten().map(|f| &f.bytes);
+        let marked = self
+            .input_marks
+            .values()
+            .flatten()
+            .flat_map(|m| &m.frames)
+            .map(|f| &f.bytes);
         for output in outbox.chain(catch_up).chain(marked) {
             for media in &output.media {
                 bytes = bytes.saturating_add(media.file.byte_len());
@@ -239,8 +244,8 @@ impl RetiredMedia {
             .as_mut()
             .map(|s| std::mem::take(&mut s.catch_up))
             .unwrap_or_default();
-        for frames in client.mouse_marks.values_mut() {
-            catch_up.append(frames);
+        for mark in client.input_marks.values_mut().flatten() {
+            catch_up.append(&mut mark.frames);
         }
         Self {
             pending: std::mem::take(&mut client.acquisitions.pending),

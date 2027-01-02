@@ -1034,6 +1034,16 @@ struct PaneSeedKey {
     generation: u64,
 }
 
+impl From<PaneSeedKey> for PresentationKey {
+    fn from(key: PaneSeedKey) -> Self {
+        Self {
+            pane_id: key.pane_id,
+            generation: key.generation,
+            local: false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PaneSeedState {
     Pending,
@@ -1165,6 +1175,14 @@ struct CatchUpFrame {
     replacement: Option<ReplacementKey>,
     bytes: Arc<EncodedOutput>,
     delta: SeedDelta,
+}
+
+/// A sender takes its wait baseline at the mark. Keep exactly the
+/// intervening frames with each write, even if a later one finishes inline.
+struct InputMark {
+    reply: InputReply,
+    ready: Option<Arc<EncodedOutput>>,
+    frames: VecDeque<CatchUpFrame>,
 }
 
 struct PaneSeedReplay {
@@ -1421,11 +1439,11 @@ struct ClientConn {
     stream: IpcConnection,
     decoder: protocol::FrameDecoder,
     outbox: VecDeque<OutboxFrame>,
-    /// Output racing a pending checked mouse write. Only the requesting
+    /// Output racing a marked write. Only the requesting
     /// client and addressed pane wait. Bound this like the socket outbox,
     /// but do not count it as transport pressure. The child may have to
     /// drain output before it can read the gesture.
-    mouse_marks: HashMap<PresentationKey, VecDeque<CatchUpFrame>>,
+    input_marks: HashMap<PresentationKey, VecDeque<InputMark>>,
     marked_bytes: usize,
     outbox_base: u64,
     outbox_replacements: HashMap<ReplacementKey, u64>,
@@ -1515,7 +1533,7 @@ impl ClientConn {
             stream,
             decoder: protocol::FrameDecoder::default(),
             outbox: VecDeque::new(),
-            mouse_marks: HashMap::new(),
+            input_marks: HashMap::new(),
             marked_bytes: 0,
             outbox_base: 0,
             outbox_replacements: HashMap::new(),
@@ -1739,22 +1757,48 @@ impl ClientConn {
         if self.transport_closed || self.revoked_at.is_some() || !self.admits(&bytes) {
             return ClientFrameResult::Ignored;
         }
-        if !self.mouse_marks.is_empty()
-            && let Some(pending) = bytes
+        if !self.input_marks.is_empty()
+            && let Some(mark) = bytes
                 .scope
-                .and_then(|scope| self.mouse_marks.get_mut(&scope))
+                .and_then(|scope| self.input_marks.get_mut(&scope))
+                .and_then(|queue| queue.back_mut())
         {
+            if let Some(key) = delta.pane()
+                && (self.resync_pending.contains(&key)
+                    || self
+                        .seed
+                        .as_ref()
+                        .is_some_and(|s| s.outdated.contains(&key)))
+            {
+                self.shed_bytes += bytes.len() as u64;
+                return ClientFrameResult::Ignored;
+            }
             if self.marked_bytes.saturating_add(bytes.len()) > default_cap {
+                if let Some(key) = delta.pane().filter(|key| self.pane_is_sheddable(*key)) {
+                    self.shed_pane(key);
+                    self.shed_bytes += bytes.len() as u64;
+                    return ClientFrameResult::Ignored;
+                }
                 return ClientFrameResult::Overflow;
             }
             self.marked_bytes += bytes.len();
-            pending.push_back(CatchUpFrame {
+            mark.frames.push_back(CatchUpFrame {
                 bytes,
                 delta,
                 replacement,
             });
             return ClientFrameResult::Queued;
         }
+        self.push_after_mark(bytes, delta, default_cap, replacement)
+    }
+
+    fn push_after_mark(
+        &mut self,
+        bytes: Arc<EncodedOutput>,
+        delta: SeedDelta,
+        default_cap: usize,
+        replacement: Option<ReplacementKey>,
+    ) -> ClientFrameResult {
         if let SeedDelta::PaneOutput(key) = delta
             && self.deferred_replays.contains(&key)
         {
@@ -2015,6 +2059,18 @@ impl ClientConn {
 
     /// Stop delivering a pane's transcript to this client and arrange for a replay in its place.
     fn shed_pane(&mut self, key: PaneSeedKey) {
+        if let Some(marks) = self.input_marks.get_mut(&PresentationKey::from(key)) {
+            for mark in marks {
+                mark.frames.retain(|frame| {
+                    if frame.delta.pane().is_none() {
+                        return true;
+                    }
+                    self.marked_bytes -= frame.bytes.len();
+                    self.shed_bytes += frame.bytes.len() as u64;
+                    false
+                });
+            }
+        }
         let freed = self.purge_outbox_pane(key);
         self.shed_bytes += freed as u64;
         let Some(seed) = self.seed.as_mut().filter(|seed| !seed.baseline_queued) else {
@@ -2069,8 +2125,12 @@ impl ClientConn {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InputReply {
+    Marked {
+        client: ClientId,
+        token: u64,
+    },
     Headless(ClientId),
     Mouse {
         client: ClientId,

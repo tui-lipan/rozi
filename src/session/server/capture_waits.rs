@@ -361,7 +361,19 @@ mod tests {
             scale: None,
         };
         let sent = ask(&mut server, sender, paste);
-        server.session_write_input(4, b"tail\n".to_vec()).unwrap();
+        for (token, bytes) in [(9, b"ta".as_slice()), (10, b"il\n")] {
+            server.process_client_control_now(
+                ui,
+                ClientMessage::MarkedInput {
+                    pane_id: 4,
+                    local: false,
+                    generation: 1,
+                    bytes: bytes.to_vec(),
+                    token,
+                },
+            );
+        }
+        assert!(decode_outbox_frames(server.client(ui).unwrap()).is_empty());
         // Queue a marked mouse gesture on the same blocked terminal. Neither
         // reply may overtake the actual write, even if output wins the race.
         let mouse = server.handle_message(
@@ -395,7 +407,7 @@ mod tests {
         // arrives. Exercise that ordering regardless of OS scheduling.
         let mut completions = Vec::new();
         let deadline = Instant::now() + wait;
-        while completions.len() < 2 || server.panes[&4].exited.is_none() {
+        while completions.len() < 4 || server.panes[&4].exited.is_none() {
             assert!(server.events.wait_for_item_or_wake(
                 server.events.wakes(),
                 deadline.saturating_duration_since(Instant::now())
@@ -421,7 +433,20 @@ mod tests {
                 |f| matches!(f, DecodedOutboxFrame::Pane{pane_id:4, bytes,..} if !bytes.is_empty()),
             )
             .unwrap();
+        let keyboard = frames
+            .iter()
+            .take(mark)
+            .filter_map(|frame| match frame {
+                DecodedOutboxFrame::Control(msg) => match **msg {
+                    ServerMessage::InputMarked { token } => Some(token),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(keyboard, [9, 10], "{frames:?}");
         assert!(mark < echo);
+        assert_eq!(server.client(ui).unwrap().marked_bytes, 0);
         server.resolve_capture_waits();
         let replies = answered(&server, sender);
         assert_eq!(replies.len(), 1);

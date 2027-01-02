@@ -54,7 +54,7 @@ pub(in crate::cli) const HELP_SECTIONS: &[HelpSection] = &[
                 "Wait until an agent reaches a state",
             ),
             row(
-                "prompt --target <PANE> [--wait <STATE> --timeout <DUR> [--result]] <TEXT>",
+                "prompt --target <PANE> [--wait <STATE> --timeout <DUR>] (<TEXT>|--stdin)",
                 "Safely submit a prompt",
             ),
             row(
@@ -70,7 +70,7 @@ pub(in crate::cli) const HELP_SECTIONS: &[HelpSection] = &[
                 "Mark an agent's finished runs as looked at",
             ),
             row(
-                "ask --target <PANE> [--for|--follows <ID>] [--attach <FILE>] -- <TEXT>",
+                "ask --target <PANE> [--for|--follows <ID>] (-- <TEXT>|--stdin)",
                 "Ask another agent; returns the request at once",
             ),
             row(
@@ -154,7 +154,7 @@ pub(in crate::cli) const HELP_SECTIONS: &[HelpSection] = &[
             row("    --no-reply", "Send a message that needs no answer"),
             row(
                 "    --stdin",
-                "Read the request's text from stdin, not after --",
+                "Read prompt, request, or reply text from stdin",
             ),
             row(
                 "    --follows <ID>",
@@ -309,7 +309,7 @@ fn parse_agents_args(
         "seen" => parse_seen(args),
         "read" => parse_read(args),
         "wait" => parse_wait(args),
-        "prompt" => parse_prompt(args),
+        "prompt" => parse_prompt(args, std::io::stdin()),
         "ask" => unreachable!("parse_agents parses ask with its wait"),
         "reply" => parse_reply(args),
         "await" => parse_await(args),
@@ -571,9 +571,11 @@ fn parse_report_state(
 
 fn parse_prompt(
     args: Vec<String>,
+    input: impl std::io::Read,
 ) -> std::result::Result<(ControlCommand, Option<ListFormat>), String> {
     let mut target = None;
     let mut prompt = None;
+    let mut stdin = false;
     let mut wait = None;
     let mut timeout_ms = None;
     let mut allow_working = false;
@@ -611,6 +613,7 @@ fn parse_prompt(
             }
             "--result" => result = true,
             "--allow-working" => allow_working = true,
+            "--stdin" => stdin = true,
             "--format" => set_format(&mut format, &mut iter, "agents prompt")?,
             // Everything after `--` is the text, whatever it looks like, as for `agents ask`.
             "--" => {
@@ -652,7 +655,7 @@ fn parse_prompt(
         ControlCommand::AgentPrompt {
             result,
             target: require_target(target, "agents prompt")?,
-            prompt: prompt.ok_or_else(|| "agents prompt requires prompt text".to_string())?,
+            prompt: prompt_text("agents prompt", prompt, stdin, input)?,
             wait,
             timeout_ms,
             allow_working,
@@ -727,13 +730,6 @@ fn parse_ask(args: Vec<String>) -> std::result::Result<ParsedAgents, String> {
             other => return Err(unexpected("agents ask", other)),
         }
     }
-    if stdin {
-        if prompt.is_some() {
-            return Err("agents ask takes its text after -- or from --stdin, not both".into());
-        }
-        let limit = crate::session::protocol::MAX_AGENT_PROMPT_BYTES;
-        prompt = Some(read_stdin_text("agents ask --stdin", "the text", limit)?);
-    }
     if no_reply && (wait || require_reply) {
         return Err("--no-reply cannot be combined with --wait or --require-reply".into());
     }
@@ -754,9 +750,7 @@ fn parse_ask(args: Vec<String>) -> std::result::Result<ParsedAgents, String> {
     Ok(ParsedAgents {
         command: ControlCommand::AgentAsk {
             target: require_target(target, "agents ask")?,
-            prompt: prompt.ok_or_else(|| {
-                "agents ask requires text: agents ask --ref <JSON> -- <TEXT>".to_string()
-            })?,
+            prompt: prompt_text("agents ask", prompt, stdin, std::io::stdin())?,
             parent,
             follows,
             asker_label: None,
@@ -770,6 +764,25 @@ fn parse_ask(args: Vec<String>) -> std::result::Result<ParsedAgents, String> {
         require_reply,
         attachments,
     })
+}
+
+fn prompt_text(
+    command: &str,
+    prompt: Option<String>,
+    stdin: bool,
+    input: impl std::io::Read,
+) -> Result<String, String> {
+    match (prompt, stdin) {
+        (Some(text), false) => Ok(text),
+        (None, true) => read_text(
+            input,
+            &format!("{command} --stdin"),
+            "the text",
+            crate::session::protocol::MAX_AGENT_PROMPT_BYTES,
+        ),
+        (Some(_), true) => Err(format!("{command} takes either text or --stdin")),
+        (None, false) => Err(format!("{command} requires text or --stdin")),
+    }
 }
 
 fn parse_reply(
@@ -786,16 +799,17 @@ fn parse_reply(
         );
     }
     let limit = crate::session::protocol::MAX_AGENT_RESPONSE_BYTES;
-    let text = read_stdin_text("agents reply --stdin", "the answer", limit)?;
+    let text = read_text(
+        std::io::stdin(),
+        "agents reply --stdin",
+        "the answer",
+        limit,
+    )?;
     Ok((ControlCommand::AgentReply { id, text }, format))
 }
 
 /// Text piped to stdin, without its trailing whitespace. More than `limit` bytes is refused before
 /// anything is trimmed, so text cut off past the limit never passes for the whole of it.
-fn read_stdin_text(command: &str, what: &str, limit: usize) -> std::result::Result<String, String> {
-    read_text(std::io::stdin(), command, what, limit)
-}
-
 fn read_text(
     input: impl std::io::Read,
     command: &str,
@@ -1608,6 +1622,29 @@ mod tests {
             let error = parse_agents_args(args(&command)).unwrap_err();
             assert!(error.contains(expected), "{command:?}: {error}");
         }
+    }
+
+    #[test]
+    fn prompt_reads_stdin_only_when_selected_as_its_text() {
+        let parse = |args: &[&str]| {
+            let args = ["--target", "codex-3"]
+                .iter()
+                .chain(args)
+                .map(|s| s.to_string())
+                .collect();
+            parse_prompt(args, "  line one\n--two 🦀\n".as_bytes()).map(|pair| pair.0)
+        };
+        assert!(matches!(
+            parse(&["--stdin", "--wait", "turn", "--timeout", "1m", "--result"]),
+            Ok(ControlCommand::AgentPrompt { prompt, wait: Some(AgentWaitCondition::Turn), result: true, .. })
+                if prompt == "  line one\n--two 🦀"
+        ));
+        assert!(matches!(
+            parse(&["--", "--stdin"]),
+            Ok(ControlCommand::AgentPrompt { prompt, .. }) if prompt == "--stdin"
+        ));
+        assert!(parse(&["review", "--stdin"]).is_err());
+        assert!(parse(&["--stdin", "--", "review"]).is_err());
     }
 
     #[test]

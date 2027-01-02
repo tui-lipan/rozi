@@ -1397,13 +1397,13 @@ fn resolve_agent_handle(
 pub(crate) struct AnswerOptions {
     /// `ask --wait`: ask first, then await the new request for this many milliseconds.
     pub(crate) ask_then_await_ms: Option<u64>,
-    /// An answer the agent did not give with `agents reply` exits [`NOT_A_REPLY_EXIT`].
+    /// A resolved request without an explicit reply exits [`NOT_A_REPLY_EXIT`].
     pub(crate) require_reply: bool,
     /// `ask --attach`: files to give the asked agent.
     pub(crate) attachments: Vec<PathBuf>,
 }
 
-/// `--require-reply` saw an answer read off the agent's terminal rather than its reply.
+/// `--require-reply` collected a request without an explicit reply.
 const NOT_A_REPLY_EXIT: i32 = 3;
 /// A request from the agent being awaited needs an answer first.
 const INCOMING_REQUEST_EXIT: i32 = 4;
@@ -1438,9 +1438,10 @@ pub(crate) fn run_agent_answer(mut command: ControlCli, options: AnswerOptions) 
         Some(timeout_ms) => await_asked(&mut command, sent, timeout_ms)?,
         None => sent,
     };
-    let not_a_reply = crate::cli::output::answered_without_reply(value.get("data"));
+    let missing_reply =
+        options.require_reply && !crate::cli::output::has_agent_reply(value.get("data"));
     report_control(&command, None, value)?;
-    if options.require_reply && not_a_reply {
+    if missing_reply {
         std::process::exit(NOT_A_REPLY_EXIT);
     }
     Ok(())

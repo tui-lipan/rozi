@@ -303,9 +303,12 @@ pane then fails the command instead of receiving it. A pane can list several age
 client's background conversations. `--target` names the one on screen; the others need their `ref`.
 
 **Prompting.** `agents prompt` submits the text and Enter as one operation, only to the agent it
-resolved. It never types into a `blocked` agent, which may be showing an approval dialog, except
-one at a usage limit, and refuses a `working` one without `--allow-working`. Prompt an agent the user runs only when the
-user asks.
+resolved. Pipe up to 64 KiB with `agents prompt --target <PANE> --stdin`. Trailing whitespace is
+trimmed. Use `-- --stdin` to send the literal flag.
+
+`agents prompt` refuses a `blocked` agent, which may be showing an approval dialog, except one at
+a usage limit. It refuses a `working` agent without `--allow-working`. Prompt an agent the user
+runs only when the user asks.
 
 **Waiting.** `--until` and `--wait` need `--timeout` and take any state, `quiescent` (idle, done,
 or error), or `gone`.
@@ -390,7 +393,8 @@ rozi agents ask --target <PANE_ID> --wait --timeout 30m --format text -- 'Review
 - **Is it a real reply?** With `--format text`, stdout is only the answer. When the agent's turn
   ended without `agents reply`, the answer is its last message or its screen, and stderr says
   `note: not a reply …`.
-  Add `--require-reply` to make that exit 3. In JSON, `response.source` is `agent-cli` for a reply;
+  With `--require-reply`, fallback answers, failed requests and cancellations all exit 3.
+  In JSON, `response.source` is `agent-cli` for a reply.
   `agents requests --format json` lists each request's `response_source` without the text, and
   `agents request <ID> --format json` shows one in full: `prompt`, `state`, and `response` with
   `text`, `source`, `complete`, and `truncated`.

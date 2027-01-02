@@ -274,7 +274,7 @@ attached.
 | `agents get TARGET [--format text\|json]` | Read one semantic agent record. | yes |
 | `agents read TARGET [--scrollback N\|full] [--format text\|json]` | Capture an agent's terminal. | yes |
 | `agents wait TARGET --until STATE --timeout DURATION [--format text\|json]` | Wait atomically for semantic state. | yes |
-| `agents prompt TARGET [--wait STATE --timeout DURATION] [--capture text\|ansi] [--result] [--allow-working] [--format text\|json] [--] TEXT` | Validate, submit, and optionally wait atomically. | yes |
+| `agents prompt TARGET [--wait STATE --timeout DURATION] [--capture text\|ansi] [--result] [--allow-working] [--format text\|json] ([--] TEXT \| --stdin)` | Validate, submit, and optionally wait atomically. | yes |
 | `agents question TARGET [--format text\|json]` | Read [what a blocked agent asks](agents.md#answer-an-agents-question) and its options. | yes |
 | `agents answer TARGET --question ID --option N [--format text\|json]` | Pick an option of that question, unless the agent no longer asks it. | yes |
 | `agents seen TARGET [--runs N] [--format text\|json]` | Mark an agent's finished runs as looked at, up to `N` noticed runs when given. | yes |

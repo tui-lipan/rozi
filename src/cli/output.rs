@@ -1913,18 +1913,24 @@ pub(super) fn style_first_line(text: String, tone: OutputTone, styles: OutputSty
     format!("{}\n{rest}", styles.paint(first, tone))
 }
 
-/// Whether a request was answered by something other than `agents reply`: the agent's turn ended
-/// first, so the answer was read from it. A request that failed or was cancelled is neither.
-pub(crate) fn answered_without_reply(request: Option<&serde_json::Value>) -> bool {
-    request.is_some_and(|request| {
-        value_string(request, "state") == Some("answered")
-            && answer_source(request).is_some_and(|source| source != "agent-cli")
-    })
+/// Only an explicit reply satisfies `--require-reply`, even when the await itself succeeded.
+pub(crate) fn has_agent_reply(request: Option<&serde_json::Value>) -> bool {
+    request.and_then(answer_source) == Some("agent-cli")
+}
+
+/// Only fallback answers get a warning. A failed or cancelled request has no answer.
+fn answered_without_reply(request: Option<&serde_json::Value>) -> bool {
+    request
+        .and_then(answer_source)
+        .is_some_and(|source| source != "agent-cli")
 }
 
 /// Where an answered request's text came from: `response.source` in a full request, or the
 /// `response_source` a listed one carries.
 fn answer_source(request: &serde_json::Value) -> Option<&str> {
+    if value_string(request, "state") != Some("answered") {
+        return None;
+    }
     request
         .get("response")
         .and_then(|response| value_string(response, "source"))
@@ -2106,6 +2112,19 @@ fn format_agent_seen_text(data: Option<&serde_json::Value>, styles: OutputStyles
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_an_explicit_answer_satisfies_require_reply() {
+        for state in ["cancelled", "failed", "delivered"] {
+            let request = serde_json::json!({"state": state});
+            assert!(!has_agent_reply(Some(&request)));
+            assert!(!answered_without_reply(Some(&request)));
+        }
+        for source in ["agent-cli", "terminal", "native-hook"] {
+            let request = serde_json::json!({"state": "answered", "response": {"source": source}});
+            assert_eq!(has_agent_reply(Some(&request)), source == "agent-cli");
+        }
+    }
 
     #[test]
     fn only_an_answer_that_is_not_the_agents_whole_reply_gets_a_note() {

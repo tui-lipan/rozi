@@ -599,6 +599,8 @@ Select one scenario with `--scenario NAME` (`idle_terminal`, `cross_pane_flood`,
   first byte to prove delivery reached its PTY before holding stdin unread, probes a second pane
   (reporting `raw_first_byte_observed`, `released_by_watchdog`, and `completed_while_raw_blocked`
   with a 2.5 s watchdog release), and verifies the exact 65,536-byte SHA-256 including that first
-  byte; `continuous_resize` sweeps host PTY dimensions across 4 populated panes and verifies final
-  geometry convergence and reflow; `deep_history_attach` attaches a second client to 4 panes ×
-  5,000 rows while probing client 1 and verifies full scrollback SHA-256 parity.
+  byte; `continuous_resize` confirms one distinct narrowed geometry (`104x32`) before sweeping host
+  PTY dimensions across 4 populated panes with wrapping lines, verifies return to the initial
+  `160x48` geometry, and checks full scrollback SHA-256 parity; `deep_history_attach` attaches a
+  second client to 4 panes × 5,000 rows while probing client 1 and verifies full scrollback SHA-256
+  parity.

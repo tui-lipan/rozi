@@ -4,43 +4,19 @@
 Measures terminal host-TTY bytes submitted separately from headless-Wayland compositor pixel
 presentation. Uses private HOME/XDG dirs and passes `--runtime-dir` first on every command.
 """
-import argparse
+import argparse, fcntl, glob, hashlib, json, math, os, pty, selectors, shutil, signal, struct
+import subprocess, sys, tempfile, termios, threading, time
 from collections import deque
-import fcntl
-import glob
-import hashlib
-import json
-import math
-import os
 from pathlib import Path
-import pty
-import selectors
-import shutil
-import signal
-import struct
-import subprocess
-import sys
-import tempfile
-import termios
-import threading
-import time
 
-SESSION = "resp"
-TIMEOUT = 25.0
-PASTE_BYTES = 64 * 1024
-WATCHDOG_DEADLINE_S = 2.5
+SESSION, TIMEOUT, PASTE_BYTES, WATCHDOG_DEADLINE_S = "resp", 25.0, 64 * 1024, 2.5
 PROBE_KEYS = "0123456789abcdefghijklmnopqrstuvwxyz"
-SYNC_BEGIN = b"\x1b[?2026h"
-SYNC_END = b"\x1b[?2026l"
-STREAM_MAX_CHARS = 131072
-STREAM_KEEP_CHARS = 65536
+SYNC_BEGIN, SYNC_END = b"\x1b[?2026h", b"\x1b[?2026l"
+STREAM_MAX_CHARS, STREAM_KEEP_CHARS = 131072, 65536
+HISTORY_PAD = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 ALL_SCENARIOS = (
-    "idle_terminal",
-    "cross_pane_flood",
-    "paste_nonreading_raw",
-    "continuous_resize",
-    "deep_history_attach",
-    "desktop_input_to_frame",
+    "idle_terminal", "cross_pane_flood", "paste_nonreading_raw",
+    "continuous_resize", "deep_history_attach", "desktop_input_to_frame",
 )
 
 
@@ -51,20 +27,19 @@ def rozi_cmd(binary, runtime_dir, *args):
 def percentiles(values):
     if not values:
         return {"samples": 0, "p50": None, "p95": None, "p99": None, "max": None}
-    ordered = sorted(values)
-    n = len(ordered)
-    stats = {"samples": n}
-    for pct in (50, 95, 99):
-        stats[f"p{pct}"] = round(ordered[max(0, math.ceil(n * pct / 100) - 1)], 1)
-    stats["max"] = round(ordered[-1], 1)
-    return stats
+    s, n = sorted(values), len(values)
+    return {
+        "samples": n,
+        **{f"p{p}": round(s[max(0, math.ceil(n * p / 100) - 1)], 1) for p in (50, 95, 99)},
+        "max": round(s[-1], 1),
+    }
 
 
 def probe_token(seq, key):
     """8-char token using disjoint even/odd alphabets so diff renderers emit every cell."""
     alph = "ABCDEFGHIJKLMNOP" if seq % 2 == 0 else "abcdefghijklmnop"
-    digest = hashlib.blake2s(f"{seq}:{key}".encode(), digest_size=4).digest()
-    return "".join(alph[b >> 4] + alph[b & 0xF] for b in digest)
+    d = hashlib.blake2s(f"{seq}:{key}".encode(), digest_size=4).digest()
+    return "".join(alph[b >> 4] + alph[b & 0xF] for b in d)
 
 
 def paste_payload(size=PASTE_BYTES):
@@ -74,14 +49,29 @@ def paste_payload(size=PASTE_BYTES):
 
 
 def history_line(tag, row):
-    return f"H{tag}:{row:05d} \x1b[38;5;{16 + (row % 200)}mpayload-{(row * 7919) & 0xFFFF:04x}\x1b[0m"
+    # ~84 visible cols so narrowed multi-pane layouts exercise line wrap and unwrap reflow.
+    return f"H{tag}:{row:05d} \x1b[38;5;{16 + (row % 200)}mpayload-{(row * 7919) & 0xFFFF:04x} {HISTORY_PAD}\x1b[0m"
 
 
 def plain_history_digest(tag, rows):
     h = hashlib.sha256()
     for row in range(rows):
-        h.update(f"H{tag}:{row:05d} payload-{(row * 7919) & 0xFFFF:04x}\n".encode())
+        h.update(f"H{tag}:{row:05d} payload-{(row * 7919) & 0xFFFF:04x} {HISTORY_PAD}\n".encode())
     return h.hexdigest()
+
+
+def extract_logical_history(text, tag):
+    """Reconstruct logical H{tag}: rows even when narrow panes soft-wrap lines across rows."""
+    prefix, marker, logical = f"H{tag}:", f"READY_HIST:{tag}:", []
+    for raw_line in text.splitlines():
+        line = raw_line.rstrip()
+        if line.startswith(prefix):
+            logical.append(line)
+        elif line.startswith(marker):
+            break
+        elif logical and line:
+            logical[-1] += line
+    return logical
 
 
 class HostStreamTracker:
@@ -89,25 +79,17 @@ class HostStreamTracker:
 
     def __init__(self, max_chars=STREAM_MAX_CHARS, keep_chars=STREAM_KEEP_CHARS):
         self._cond = threading.Condition()
-        self._max_chars = max_chars
-        self._keep_chars = keep_chars
-        self._state = "text"
-        self._esc = bytearray()
-        self._sync_depth = 0
-        self._base = 0
-        self._buf = ""
-        self._runs = deque()  # (end_offset, ts_ns, in_sync)
-        self._sync_ends = deque()  # (offset, ts_ns)
-        self.total_bytes = 0
-        self.sync_frames = 0
+        self._max_chars, self._keep_chars = max_chars, keep_chars
+        self._state, self._esc, self._sync_depth = "text", bytearray(), 0
+        self._base, self._buf = 0, ""
+        self._runs, self._sync_ends = deque(), deque()
+        self.total_bytes = self.sync_frames = 0
 
     def _emit_run(self, chars, ts_ns, in_sync):
-        if not chars:
-            return
-        self._buf += "".join(chars)
-        end_pos = self._base + len(self._buf)
-        self._runs.append((end_pos, ts_ns, in_sync))
-        chars.clear()
+        if chars:
+            self._buf += "".join(chars)
+            self._runs.append((self._base + len(self._buf), ts_ns, in_sync))
+            chars.clear()
 
     def _prune(self):
         if len(self._buf) <= self._max_chars:
@@ -123,13 +105,11 @@ class HostStreamTracker:
     def feed(self, ts_ns, data):
         with self._cond:
             self.total_bytes += len(data)
-            pending = []
-            pending_sync = self._sync_depth > 0
+            pending, pending_sync = [], self._sync_depth > 0
             for b in data:
                 if self._state == "text":
                     if b == 0x1B:
-                        self._state = "esc"
-                        self._esc = bytearray([b])
+                        self._state, self._esc = "esc", bytearray([b])
                     elif b >= 0x20 or b in (9, 10, 13):
                         cur_sync = self._sync_depth > 0
                         if cur_sync != pending_sync:
@@ -147,16 +127,15 @@ class HostStreamTracker:
                 elif self._state == "csi":
                     self._esc.append(b)
                     if 0x40 <= b <= 0x7E:
-                        if self._esc == SYNC_BEGIN:
+                        if self._esc in (SYNC_BEGIN, SYNC_END):
                             self._emit_run(pending, ts_ns, pending_sync)
-                            self._sync_depth += 1
-                            pending_sync = True
-                        elif self._esc == SYNC_END:
-                            self._emit_run(pending, ts_ns, pending_sync)
-                            self._sync_depth = max(0, self._sync_depth - 1)
+                            if self._esc == SYNC_BEGIN:
+                                self._sync_depth += 1
+                            else:
+                                self._sync_depth = max(0, self._sync_depth - 1)
+                                self.sync_frames += 1
+                                self._sync_ends.append((self._base + len(self._buf), ts_ns))
                             pending_sync = self._sync_depth > 0
-                            self.sync_frames += 1
-                            self._sync_ends.append((self._base + len(self._buf), ts_ns))
                         self._state = "text"
                 elif self._state == "st":
                     if b == 7:
@@ -173,29 +152,22 @@ class HostStreamTracker:
         with self._cond:
             return self._base + len(self._buf)
 
-    def _run_at(self, pos):
-        for end_pos, ts_ns, in_sync in self._runs:
-            if pos < end_pos:
-                return ts_ns, in_sync
-        return None, False
-
     def wait_token(self, token, start_pos, timeout=TIMEOUT):
-        deadline = time.monotonic() + timeout
-        scan_pos = start_pos
-        found_end = None
-        found_ts = None
+        deadline, scan_pos = time.monotonic() + timeout, start_pos
+        found_end = found_ts = None
         found_in_sync = False
         with self._cond:
             while True:
                 if found_end is None:
-                    rel_start = max(0, scan_pos - self._base)
-                    hit = self._buf.find(token, rel_start)
+                    hit = self._buf.find(token, max(0, scan_pos - self._base))
                     if hit >= 0:
                         found_end = self._base + hit + len(token)
-                        found_ts, found_in_sync = self._run_at(found_end - 1)
+                        found_ts, found_in_sync = next(
+                            ((ts, s) for end, ts, s in self._runs if found_end - 1 < end),
+                            (None, False),
+                        )
                     else:
-                        end_now = self._base + len(self._buf)
-                        scan_pos = max(scan_pos, end_now - len(token) + 1)
+                        scan_pos = max(scan_pos, self._base + len(self._buf) - len(token) + 1)
                 if found_end is not None:
                     if not found_in_sync:
                         return found_ts, None
@@ -211,9 +183,7 @@ class HostStreamTracker:
 
 def ppm_mean_rgb(data):
     """Parse binary P6 PPM (from `grim -t ppm`) and return mean (r, g, b)."""
-    toks = []
-    i = 0
-    n = len(data)
+    toks, i, n = [], 0, len(data)
     while len(toks) < 4 and i < n:
         while i < n and data[i] in b" \t\r\n":
             i += 1
@@ -230,8 +200,7 @@ def ppm_mean_rgb(data):
     w, h, maxv = map(int, toks[1:4])
     if maxv != 255 or i + 1 + w * h * 3 > n:
         raise ValueError("unsupported or truncated PPM")
-    pix = data[i + 1 : i + 1 + w * h * 3]
-    cnt = w * h
+    pix, cnt = data[i + 1 : i + 1 + w * h * 3], w * h
     return (sum(pix[0::3]) / cnt, sum(pix[1::3]) / cnt, sum(pix[2::3]) / cnt)
 
 
@@ -261,9 +230,8 @@ def cpu_pct(before, after, elapsed):
 
 
 def run_watchdog(deadline_s, on_fire):
-    """Run `on_fire` after `deadline_s` unless cancelled; returns (cancel_fn, fired_event, thread)."""
-    fired = threading.Event()
-    cancelled = threading.Event()
+    """Run `on_fire` after `deadline_s` unless cancelled; returns (cancel_fn, fired, thread)."""
+    fired, cancelled = threading.Event(), threading.Event()
 
     def worker():
         if not cancelled.wait(deadline_s):
@@ -281,31 +249,36 @@ def run_watchdog(deadline_s, on_fire):
     return cancel, fired, thread
 
 
+def stop_proc(proc):
+    if proc is None or proc.poll() is not None:
+        return
+    proc.terminate()
+    try:
+        proc.wait(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(timeout=5)
+
+
 def set_raw(full=False):
     attrs = termios.tcgetattr(0)
     attrs[3] &= ~(termios.ECHO | termios.ICANON)
     if full:
         attrs[0] &= ~(termios.IXON | termios.ICRNL | termios.INLCR | termios.IGNCR)
         attrs[3] &= ~(termios.ISIG | termios.IEXTEN)
-        attrs[6][termios.VMIN] = 1
-        attrs[6][termios.VTIME] = 0
+        attrs[6][termios.VMIN], attrs[6][termios.VTIME] = 1, 0
     termios.tcsetattr(0, termios.TCSANOW, attrs)
 
 
-def record_server_pid(root):
+def run_guest(role, arg_dir, extra):
+    root = Path(arg_dir)
     pid_file = root / "server.pid"
     if not pid_file.exists():
         tmp = root / f"server.{os.getpid()}.pid"
         tmp.write_text(str(os.getppid()), encoding="utf-8")
         tmp.replace(pid_file)
-
-
-def run_guest(role, arg_dir, extra):
-    root = Path(arg_dir)
-    record_server_pid(root)
     if role == "interactive":
-        hist_rows = int(extra[0]) if extra else 0
-        color_flip = len(extra) > 1 and extra[1] == "color"
+        hist_rows, color_flip = (int(extra[0]) if extra else 0), (len(extra) > 1 and extra[1] == "color")
         set_raw()
         if hist_rows:
             sys.stdout.write("".join(history_line("I", r) + "\r\n" for r in range(hist_rows)))
@@ -314,24 +287,16 @@ def run_guest(role, arg_dir, extra):
         seq = 0
         with (root / "guest-interactive.jsonl").open("a", encoding="utf-8") as log:
             while raw := os.read(0, 1):
-                read_ns = time.monotonic_ns()
-                key = raw.decode("latin1")
+                read_ns, key = time.monotonic_ns(), raw.decode("latin1")
                 tok = probe_token(seq, key)
                 frame = f"\x1b[2;1H\x1b[2K{tok}"
                 if color_flip:
                     bg = "16;208;32" if seq % 2 == 0 else "208;16;208"
-                    block = " " * 40
-                    frame += "".join(f"\x1b[{r};1H\x1b[48;2;{bg}m{block}\x1b[0m" for r in range(4, 22))
+                    frame += "".join(f"\x1b[{r};1H\x1b[48;2;{bg}m{' ' * 40}\x1b[0m" for r in range(4, 22))
                 sys.stdout.write(frame)
                 sys.stdout.flush()
                 echoed_ns = time.monotonic_ns()
-                log.write(json.dumps({
-                    "seq": seq,
-                    "key": key,
-                    "token": tok,
-                    "read_ns": read_ns,
-                    "echoed_ns": echoed_ns,
-                }) + "\n")
+                log.write(json.dumps({"seq": seq, "key": key, "token": tok, "read_ns": read_ns, "echoed_ns": echoed_ns}) + "\n")
                 log.flush()
                 seq += 1
     elif role == "flood":
@@ -350,8 +315,8 @@ def run_guest(role, arg_dir, extra):
         expected = int(extra[0])
         set_raw(full=True)
         os.write(1, b"READY_RAW\r\n")
-        # Read the first byte so the driver can verify paste delivery reached this PTY before
-        # probing, then hold stdin unread until released while preserving that byte in checksum.
+        # Read byte 0 so the driver proves paste delivery reached this PTY before probing, then
+        # hold stdin unread until released while preserving byte 0 in the final SHA-256 checksum.
         first = os.read(0, 1)
         buf = bytearray(first)
         if first:
@@ -367,10 +332,10 @@ def run_guest(role, arg_dir, extra):
                     if not chunk:
                         break
                     buf.extend(chunk)
-        (root / "raw-result.json").write_text(json.dumps({
-            "received_bytes": len(buf),
-            "sha256": hashlib.sha256(buf).hexdigest(),
-        }), encoding="utf-8")
+        (root / "raw-result.json").write_text(
+            json.dumps({"received_bytes": len(buf), "sha256": hashlib.sha256(buf).hexdigest()}),
+            encoding="utf-8",
+        )
         os.write(1, b"RAW_DONE\r\n")
         signal.pause()
     elif role == "history":
@@ -383,8 +348,7 @@ def run_guest(role, arg_dir, extra):
 def wait_until(fn, label, timeout=TIMEOUT):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        val = fn()
-        if val:
+        if val := fn():
             return val
         time.sleep(0.02)
     raise RuntimeError(f"timed out waiting for {label}")
@@ -392,39 +356,40 @@ def wait_until(fn, label, timeout=TIMEOUT):
 
 class PtyClient:
     def __init__(self, lab, cols=160, rows=48, follow=False):
-        self.lab = lab
-        self.tracker = HostStreamTracker()
-        self._stop = False
-        self.master, slave = pty.openpty()
-        fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, cols * 8, rows * 16))
-        existing = set(lab.control_sockets())
-        args = ("sessions", "attach", SESSION) + (("--follow",) if follow else ())
-        self.proc = subprocess.Popen(
-            rozi_cmd(lab.binary, lab.rt, *args),
-            env=lab.env,
-            stdin=slave,
-            stdout=slave,
-            stderr=slave,
-            preexec_fn=lambda: os.login_tty(0),
-        )
-        os.close(slave)
-        self._thread = threading.Thread(target=self._read_loop, daemon=True)
-        self._thread.start()
-        self.socket = wait_until(
-            lambda: next(iter(set(lab.control_sockets()) - existing), None),
-            "PTY client socket",
-        )
-        self.pid = int(self.socket.stem.removeprefix("control-"))
-        self.ep = ("--socket", str(self.socket))
+        self.lab, self.tracker, self._stop = lab, HostStreamTracker(), False
+        self.master = self.proc = self._thread = None
+        slave = None
+        try:
+            self.master, slave = pty.openpty()
+            fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, cols * 8, rows * 16))
+            existing = set(lab.control_sockets())
+            args = ("sessions", "attach", SESSION) + (("--follow",) if follow else ())
+            self.proc = subprocess.Popen(
+                rozi_cmd(lab.binary, lab.rt, *args), env=lab.env,
+                stdin=slave, stdout=slave, stderr=slave, preexec_fn=lambda: os.login_tty(0),
+            )
+            os.close(slave)
+            slave = None
+            self._thread = threading.Thread(target=self._read_loop, daemon=True)
+            self._thread.start()
+            self.socket = wait_until(
+                lambda: next(iter(set(lab.control_sockets()) - existing), None), "PTY client socket",
+            )
+            self.pid = int(self.socket.stem.removeprefix("control-"))
+            self.ep = ("--socket", str(self.socket))
+        except BaseException:
+            if slave is not None:
+                os.close(slave)
+            self.close()
+            raise
 
     def _read_loop(self):
         with selectors.DefaultSelector() as sel:
             sel.register(self.master, selectors.EVENT_READ)
             try:
                 while not self._stop:
-                    for _key, _mask in sel.select(timeout=0.05):
-                        chunk = os.read(self.master, 65536)
-                        if not chunk:
+                    for _k, _m in sel.select(timeout=0.05):
+                        if not (chunk := os.read(self.master, 65536)):
                             return
                         self.tracker.feed(time.monotonic_ns(), chunk)
             except OSError:
@@ -444,66 +409,49 @@ class PtyClient:
 
     def close(self):
         self._stop = True
-        if self.proc.poll() is None:
-            self.proc.terminate()
+        stop_proc(self.proc)
+        if self._thread is not None:
+            self._thread.join(timeout=2)
+        if self.master is not None:
             try:
-                self.proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                self.proc.kill()
-                self.proc.wait()
-        self._thread.join(timeout=2)
-        try:
-            os.close(self.master)
-        except OSError:
-            pass
+                os.close(self.master)
+            except OSError:
+                pass
+            self.master = None
 
 
 class Lab:
     def __init__(self, binary, scrollback=5000, initial_role=("interactive",)):
         self.binary = str(Path(binary).resolve(strict=True))
         self.root = Path(tempfile.mkdtemp(prefix="rzr.", dir="/tmp")).resolve()
-        self.home = self.root / "home"
-        self.rt = self.root / "rt"
-        self.xdg = self.root / "xdg"
+        self.home, self.rt, self.xdg = self.root / "home", self.root / "rt", self.root / "xdg"
         for directory in (self.home, self.rt, self.rt / "config", self.xdg):
             directory.mkdir(mode=0o700)
         drop = ("ROZI", "XDG_", "SSH_", "DISPLAY", "WAYLAND_DISPLAY", "SWAYSOCK", "HYPRLAND_")
         self.env = {k: v for k, v in os.environ.items() if not k.startswith(drop)}
-        self.env.update(
-            HOME=str(self.home),
-            SHELL="/bin/sh",
-            TERM="xterm-256color",
-            XDG_RUNTIME_DIR=str(self.xdg),
-        )
+        self.env.update(HOME=str(self.home), SHELL="/bin/sh", TERM="xterm-256color", XDG_RUNTIME_DIR=str(self.xdg))
         (self.rt / "config" / "config.toml").write_text(
-            f"shell = {json.dumps(self.guest_argv(*initial_role))}\n"
-            f"scrollback = {scrollback}\n"
-            '[shell_integration]\nmode = "off"\n'
-            '[session]\nautosave = false\nresurrect = false\n'
+            f"shell = {json.dumps(self.guest_argv(*initial_role))}\nscrollback = {scrollback}\n"
+            '[shell_integration]\nmode = "off"\n[session]\nautosave = false\nresurrect = false\n'
             '[animations]\nenabled = false\n[confirm]\nkill_session = false\n'
             '[updates]\ncheck = false\ncount_usage = false\nrelease_notes = false\n',
             encoding="utf-8",
         )
-        self.clients = []
-        self.server_pid = None
+        self.clients, self.server_pid = [], None
 
     def __enter__(self):
         return self
 
-    def __exit__(self, *_exc):
-        self.close()
+    def __exit__(self, exc_type, *_exc):
+        self.close(raise_on_error=exc_type is None)
 
     def guest_argv(self, role, *extra):
         return [sys.executable, str(Path(__file__).resolve()), "--guest", role, str(self.root), *map(str, extra)]
 
     def rozi(self, *args, timeout=TIMEOUT):
         res = subprocess.run(
-            rozi_cmd(self.binary, self.rt, *args),
-            env=self.env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
+            rozi_cmd(self.binary, self.rt, *args), env=self.env,
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout,
         )
         if res.returncode:
             raise RuntimeError(f"rozi {' '.join(args)} failed: {res.stderr or res.stdout}")
@@ -535,16 +483,8 @@ class Lab:
         )
 
     def wait_pane(self, pane_id, marker, *ep):
-        self.rozi(
-            *(ep or ("--session", SESSION)),
-            "capture-pane",
-            "--target",
-            str(pane_id),
-            "--wait-for",
-            marker,
-            "--timeout",
-            f"{int(TIMEOUT)}s",
-        )
+        self.rozi(*(ep or ("--session", SESSION)), "capture-pane", "--target", str(pane_id),
+                  "--wait-for", marker, "--timeout", f"{int(TIMEOUT)}s")
 
     def capture_pane(self, pane_id, *ep, scrollback=False, spans=False):
         extra = (["--scrollback", "full"] if scrollback else []) + (["--render", "spans"] if spans else [])
@@ -572,23 +512,48 @@ class Lab:
             self.wait_pane(pid, f"READY_HIST:{tag}:{rows}")
         return panes
 
-    def close(self):
+    def close(self, raise_on_error=True):
         for client in reversed(self.clients):
             client.close()
+        self.clients.clear()
+        kill_error = None
         if list(self.rt.rglob(f"session-{SESSION}*.sock")):
-            subprocess.run(
-                rozi_cmd(self.binary, self.rt, "sessions", "kill", SESSION),
-                env=self.env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=10,
-            )
+            try:
+                res = subprocess.run(
+                    rozi_cmd(self.binary, self.rt, "sessions", "kill", SESSION),
+                    env=self.env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10,
+                )
+                if res.returncode != 0:
+                    kill_error = f"sessions kill failed ({res.returncode}): {(res.stderr or res.stdout).strip()}"
+            except subprocess.TimeoutExpired:
+                kill_error = "sessions kill timed out"
+        if kill_error is not None:
+            msg = f"cleanup retained private lab {self.root}: {kill_error}"
+            print(msg, file=sys.stderr, flush=True)
+            if raise_on_error:
+                raise RuntimeError(msg)
+            return
         shutil.rmtree(self.root, ignore_errors=True)
 
 
+def pane_sizes(lab, panes, ep):
+    return {pid: (f["width"], f["height"]) for pid in panes for f in [lab.capture_pane(pid, *ep, spans=True)["frame"]]}
+
+
+def verify_history_panes(lab, client, hist, rows):
+    """Compare server and client full scrollback and verify exact logical row SHA-256 parity."""
+    verified = 0
+    for pid, tag in hist:
+        srv_rows = extract_logical_history(lab.capture_pane(pid, "--session", SESSION, scrollback=True)["text"], tag)
+        cli_rows = extract_logical_history(lab.capture_pane(pid, *client.ep, scrollback=True)["text"], tag)
+        digest = hashlib.sha256(("\n".join(cli_rows) + "\n").encode()).hexdigest()
+        if len(srv_rows) == rows and cli_rows == srv_rows and digest == plain_history_digest(tag, rows):
+            verified += 1
+    return verified
+
+
 def compact_metrics(metrics):
-    srv = metrics.get("server") or {}
-    tg = metrics.get("terminal_graphics") or {}
+    srv, tg = metrics.get("server") or {}, metrics.get("terminal_graphics") or {}
     return {
         "frames_written": tg.get("frames_written"),
         "frame_interval_p50_us": tg.get("frame_interval_p50_us"),
@@ -603,51 +568,34 @@ def compact_metrics(metrics):
 
 
 def sample_probes(client, lab, count, delay_ms=35, jitter_ms=17):
-    t0 = time.monotonic()
-    c0 = cpu_ticks(client.pid)
-    s0 = cpu_ticks(lab.server_pid)
-    records = []
+    t0, c0, s0, records = time.monotonic(), cpu_ticks(client.pid), cpu_ticks(lab.server_pid), []
     for seq in range(count):
         key = PROBE_KEYS[seq % len(PROBE_KEYS)]
-        tok = probe_token(seq, key)
-        mark = client.tracker.mark()
-        send_ns = time.monotonic_ns()
+        tok, mark, send_ns = probe_token(seq, key), client.tracker.mark(), time.monotonic_ns()
         client.write(key.encode("ascii"))
         bytes_ns, sync_ns = client.tracker.wait_token(tok, mark, timeout=TIMEOUT)
         records.append((seq, tok, send_ns, bytes_ns, sync_ns))
         time.sleep((delay_ms + ((seq * 5) % jitter_ms)) / 1000.0)
     elapsed = time.monotonic() - t0
-    cpu = {
-        "client": cpu_pct(c0, cpu_ticks(client.pid), elapsed),
-        "server": cpu_pct(s0, cpu_ticks(lab.server_pid), elapsed),
-    }
+    cpu = {"client": cpu_pct(c0, cpu_ticks(client.pid), elapsed), "server": cpu_pct(s0, cpu_ticks(lab.server_pid), elapsed)}
     log_path = lab.root / "guest-interactive.jsonl"
-    guest = {}
-    if log_path.exists():
-        for line in log_path.read_text(encoding="utf-8").splitlines():
-            row = json.loads(line)
-            guest[row["seq"]] = row
-    send_to_read, echo_to_bytes, send_to_bytes, send_to_sync = [], [], [], []
-    missing = 0
+    guest = {r["seq"]: r for r in map(json.loads, log_path.read_text(encoding="utf-8").splitlines())} if log_path.exists() else {}
+    s2r, e2b, s2b, s2s, missing = [], [], [], [], 0
     for seq, tok, send_ns, bytes_ns, sync_ns in records:
         row = guest.get(seq)
         if not row or row["token"] != tok or bytes_ns is None:
             missing += 1
             continue
-        send_to_read.append((row["read_ns"] - send_ns) / 1000.0)
-        echo_to_bytes.append((bytes_ns - row["echoed_ns"]) / 1000.0)
-        send_to_bytes.append((bytes_ns - send_ns) / 1000.0)
+        s2r.append((row["read_ns"] - send_ns) / 1000.0)
+        e2b.append((bytes_ns - row["echoed_ns"]) / 1000.0)
+        s2b.append((bytes_ns - send_ns) / 1000.0)
         if sync_ns is not None:
-            send_to_sync.append((sync_ns - send_ns) / 1000.0)
+            s2s.append((sync_ns - send_ns) / 1000.0)
     return {
         "boundary": "host_tty_bytes_submitted (PTY master read, excludes host terminal/GPU scanout)",
-        "probes": count,
-        "missing": missing,
-        "sync_frames_observed": client.tracker.sync_frames,
-        "send_to_guest_read_us": percentiles(send_to_read),
-        "guest_echo_to_host_bytes_us": percentiles(echo_to_bytes),
-        "send_to_host_bytes_us": percentiles(send_to_bytes),
-        "send_to_sync_frame_end_us": percentiles(send_to_sync),
+        "probes": count, "missing": missing, "sync_frames_observed": client.tracker.sync_frames,
+        "send_to_guest_read_us": percentiles(s2r), "guest_echo_to_host_bytes_us": percentiles(e2b),
+        "send_to_host_bytes_us": percentiles(s2b), "send_to_sync_frame_end_us": percentiles(s2s),
         "last_token": records[-1][1] if records else "",
     }, cpu
 
@@ -659,18 +607,9 @@ def scenario_idle_terminal(binary, probes):
         client = lab.attach_pty(focus_pane=pane, ready_marker="READY_INTERACTIVE")
         lat, cpu = sample_probes(client, lab, probes)
         cap_ui = json.loads(lab.rozi(*client.ep, "capture-ui", "--format", "json"))["data"]["text"]
-        ok = (
-            lat["missing"] == 0
-            and lat["last_token"] in lab.capture_pane(pane, *client.ep)["text"]
-            and lat["last_token"] in cap_ui
-        )
-        return {
-            "scenario": "idle_terminal",
-            "ok": ok,
-            "latency": lat,
-            "cpu_percent": cpu,
-            "metrics": compact_metrics(lab.metrics(client.socket)),
-        }
+        ok = lat["missing"] == 0 and lat["last_token"] in lab.capture_pane(pane, *client.ep)["text"] and lat["last_token"] in cap_ui
+        return {"scenario": "idle_terminal", "ok": ok, "latency": lat, "cpu_percent": cpu,
+                "metrics": compact_metrics(lab.metrics(client.socket))}
 
 
 def scenario_cross_pane_flood(binary, probes):
@@ -686,18 +625,9 @@ def scenario_cross_pane_flood(binary, probes):
         metrics = compact_metrics(lab.metrics(client.socket))
         (lab.root / "flood.stop").touch()
         lab.wait_pane(flood_pane, "FLOOD_DONE:")
-        ok = (
-            lat["missing"] == 0
-            and lat["last_token"] in lab.capture_pane(inter_pane, *client.ep)["text"]
-            and "FLOOD_DONE:" in lab.capture_pane(flood_pane, *client.ep)["text"]
-        )
-        return {
-            "scenario": "cross_pane_flood",
-            "ok": ok,
-            "latency": lat,
-            "cpu_percent": cpu,
-            "metrics": metrics,
-        }
+        ok = (lat["missing"] == 0 and lat["last_token"] in lab.capture_pane(inter_pane, *client.ep)["text"]
+              and "FLOOD_DONE:" in lab.capture_pane(flood_pane, *client.ep)["text"])
+        return {"scenario": "cross_pane_flood", "ok": ok, "latency": lat, "cpu_percent": cpu, "metrics": metrics}
 
 
 def scenario_paste_nonreading_raw(binary, probes):
@@ -709,17 +639,11 @@ def scenario_paste_nonreading_raw(binary, probes):
         lab.wait_pane(inter_pane, "READY_INTERACTIVE")
         inter_client = lab.attach_pty(focus_pane=inter_pane, ready_marker="READY_INTERACTIVE")
         paste_client = lab.attach_pty(follow=True, focus_pane=raw_pane)
-        paste_thread = threading.Thread(
-            target=lambda: paste_client.write(b"\x1b[200~" + payload + b"\x1b[201~"),
-            daemon=True,
-        )
+        paste_thread = threading.Thread(target=lambda: paste_client.write(b"\x1b[200~" + payload + b"\x1b[201~"), daemon=True)
         paste_thread.start()
         first_byte_path = lab.root / "raw.first_byte"
         wait_until(first_byte_path.exists, "raw pane first paste byte")
-        cancel_wd, wd_fired, _ = run_watchdog(
-            WATCHDOG_DEADLINE_S,
-            lambda: (lab.root / "raw.release").touch(),
-        )
+        cancel_wd, wd_fired, _ = run_watchdog(WATCHDOG_DEADLINE_S, lambda: (lab.root / "raw.release").touch())
         lat, cpu = sample_probes(inter_client, lab, min(probes, 20), delay_ms=25, jitter_ms=11)
         completed_before_watchdog = cancel_wd()
         (lab.root / "raw.release").touch()
@@ -727,39 +651,39 @@ def scenario_paste_nonreading_raw(binary, probes):
         lab.wait_pane(raw_pane, "RAW_DONE")
         raw_res = json.loads((lab.root / "raw-result.json").read_text(encoding="utf-8"))
         raw_ok = raw_res["received_bytes"] == PASTE_BYTES and raw_res["sha256"] == expected_sha
-        ok = (
-            lat["missing"] == 0
-            and lat["last_token"] in lab.capture_pane(inter_pane, *inter_client.ep)["text"]
-            and raw_ok
-        )
+        ok = lat["missing"] == 0 and lat["last_token"] in lab.capture_pane(inter_pane, *inter_client.ep)["text"] and raw_ok
         return {
-            "scenario": "paste_nonreading_raw",
-            "ok": ok,
-            "paste_bytes": PASTE_BYTES,
-            "raw_first_byte_observed": first_byte_path.exists(),
-            "watchdog_deadline_s": WATCHDOG_DEADLINE_S,
-            "released_by_watchdog": wd_fired.is_set(),
-            "completed_while_raw_blocked": completed_before_watchdog,
-            "raw_payload_verified": raw_ok,
-            "raw_received_bytes": raw_res["received_bytes"],
-            "latency": lat,
-            "cpu_percent": cpu,
-            "metrics": compact_metrics(lab.metrics(inter_client.socket)),
+            "scenario": "paste_nonreading_raw", "ok": ok, "paste_bytes": PASTE_BYTES,
+            "raw_first_byte_observed": first_byte_path.exists(), "watchdog_deadline_s": WATCHDOG_DEADLINE_S,
+            "released_by_watchdog": wd_fired.is_set(), "completed_while_raw_blocked": completed_before_watchdog,
+            "raw_payload_verified": raw_ok, "raw_received_bytes": raw_res["received_bytes"],
+            "latency": lat, "cpu_percent": cpu, "metrics": compact_metrics(lab.metrics(inter_client.socket)),
         }
 
 
-def scenario_continuous_resize(binary, probes):
-    with Lab(binary) as lab:
+def scenario_continuous_resize(binary, probes, rows=500):
+    with Lab(binary, scrollback=5000) as lab:
         inter_pane = lab.start_session()
         lab.wait_pane(inter_pane, "READY_INTERACTIVE")
-        hist = lab.add_history_panes("R", 3, 500)
+        hist = lab.add_history_panes("R", 3, rows)
+        all_panes = [inter_pane] + [p for p, _ in hist]
         client = lab.attach_pty(cols=160, rows=48, focus_pane=inter_pane, ready_marker="READY_INTERACTIVE")
-        steps = [(120 + (i % 15) * 4, 34 + (i % 9) * 2) for i in range(45)]
-        done = threading.Event()
+
+        def synced_sizes():
+            srv = pane_sizes(lab, all_panes, ("--session", SESSION))
+            return srv if srv == pane_sizes(lab, all_panes, client.ep) else None
+
+        initial_sizes = wait_until(synced_sizes, "initial 160x48 pane geometry")
+        client.resize(104, 32)
+        narrow_sizes = wait_until(
+            lambda: (s := synced_sizes()) and all(s[p][0] < initial_sizes[p][0] for p in all_panes) and s,
+            "distinct narrowed 104x32 pane geometry",
+        )
+        steps, done = [(104 + (i % 15) * 4, 32 + (i % 9) * 2) for i in range(45)], threading.Event()
 
         def sweep():
-            for cols, rows in steps:
-                client.resize(cols, rows)
+            for cols, rows_h in steps:
+                client.resize(cols, rows_h)
                 time.sleep(0.035)
             client.resize(160, 48)
             done.set()
@@ -768,37 +692,20 @@ def scenario_continuous_resize(binary, probes):
         thread.start()
         lat, cpu = sample_probes(client, lab, min(probes, 25), delay_ms=45, jitter_ms=13)
         thread.join(timeout=TIMEOUT)
-        all_panes = [inter_pane] + [p for p, _ in hist]
-
-        def geometry_converged():
-            for pid in all_panes:
-                sf = lab.capture_pane(pid, "--session", SESSION, spans=True)["frame"]
-                cf = lab.capture_pane(pid, *client.ep, spans=True)["frame"]
-                if (sf["width"], sf["height"]) != (cf["width"], cf["height"]):
-                    return False
-            return True
-
-        wait_until(geometry_converged, "pane geometry convergence")
-        hist_ok = all(f"READY_HIST:{tag}:500" in lab.capture_pane(pid, *client.ep)["text"] for pid, tag in hist)
-        ok = (
-            lat["missing"] == 0
-            and lat["last_token"] in lab.capture_pane(inter_pane, *client.ep)["text"]
-            and hist_ok
-            and done.is_set()
-        )
+        returned = bool(wait_until(lambda: synced_sizes() == initial_sizes, "return to initial 160x48 pane geometry"))
+        hist_verified = verify_history_panes(lab, client, hist, rows)
+        ok = (lat["missing"] == 0 and lat["last_token"] in lab.capture_pane(inter_pane, *client.ep)["text"]
+              and hist_verified == len(hist) and returned and done.is_set())
         return {
-            "scenario": "continuous_resize",
-            "ok": ok,
-            "panes": len(all_panes),
-            "resize_steps": len(steps),
-            "latency": lat,
-            "cpu_percent": cpu,
+            "scenario": "continuous_resize", "ok": ok, "panes": len(all_panes), "resize_steps": len(steps),
+            "narrow_geometry_verified": bool(narrow_sizes), "returned_to_initial_geometry": returned,
+            "history_panes_verified": hist_verified, "latency": lat, "cpu_percent": cpu,
             "metrics": compact_metrics(lab.metrics(client.socket)),
         }
 
 
 def scenario_deep_history_attach(binary, probes, rows=5000):
-    with Lab(binary, scrollback=rows + 200, initial_role=("interactive", rows)) as lab:
+    with Lab(binary, scrollback=rows * 4 + 500, initial_role=("interactive", rows)) as lab:
         inter_pane = lab.start_session()
         lab.wait_pane(inter_pane, "READY_INTERACTIVE")
         hist = lab.add_history_panes("D", 3, rows)
@@ -821,31 +728,13 @@ def scenario_deep_history_attach(binary, probes, rows=5000):
             lambda: (lab.metrics(c1.socket).get("server") or {}).get("attach_seed", {}).get("active_clients") == 0,
             "attach seed completion",
         )
-        matches = []
-        for pid, tag in hist:
-            srv = [
-                line
-                for line in lab.capture_pane(pid, "--session", SESSION, scrollback=True)["text"].splitlines()
-                if line.startswith(f"H{tag}:")
-            ]
-            cli = [
-                line
-                for line in lab.capture_pane(pid, *c2.ep, scrollback=True)["text"].splitlines()
-                if line.startswith(f"H{tag}:")
-            ]
-            digest = hashlib.sha256(("\n".join(cli) + "\n").encode()).hexdigest()
-            matches.append(len(srv) == rows and cli == srv and digest == plain_history_digest(tag, rows))
-        ok = lat["missing"] == 0 and all(matches) and attach_info.get("first_us") is not None
+        hist_verified = verify_history_panes(lab, c2, hist, rows)
+        ok = lat["missing"] == 0 and hist_verified == len(hist) and attach_info.get("first_us") is not None
         return {
-            "scenario": "deep_history_attach",
-            "ok": ok,
-            "panes": 4,
-            "rows_per_pane": rows,
-            "existing_client_latency": lat,
-            "cpu_percent": cpu,
+            "scenario": "deep_history_attach", "ok": ok, "panes": 4, "rows_per_pane": rows,
+            "existing_client_latency": lat, "cpu_percent": cpu,
             "new_client_attach_to_first_host_bytes_us": attach_info.get("first_us"),
-            "history_panes_verified": sum(matches),
-            "metrics": compact_metrics(lab.metrics(c1.socket)),
+            "history_panes_verified": hist_verified, "metrics": compact_metrics(lab.metrics(c1.socket)),
         }
 
 
@@ -854,40 +743,28 @@ def scenario_desktop_input_to_frame(binary, desktop, probes):
     if not desktop or missing_tools:
         blocker = "--desktop not supplied" if not desktop else f"missing tools: {', '.join(missing_tools)}"
         return {"scenario": "desktop_input_to_frame", "status": "skipped", "ok": True, "blocker": blocker}
-    desktop = str(Path(desktop).resolve(strict=True))
-    procs = []
+    desktop, procs = str(Path(desktop).resolve(strict=True)), []
     with Lab(binary, initial_role=("interactive", 0, "color")) as lab:
         try:
             pane = lab.start_session()
             lab.wait_pane(pane, "READY_INTERACTIVE")
             conf = lab.root / "sway.conf"
-            conf.write_text(
-                "xwayland disable\noutput HEADLESS-1 mode --custom 1280x720@60Hz\ndefault_border none\n",
-                encoding="utf-8",
-            )
+            conf.write_text("xwayland disable\noutput HEADLESS-1 mode --custom 1280x720@60Hz\ndefault_border none\n", encoding="utf-8")
             sway = subprocess.Popen(
                 ["sway", "--unsupported-gpu", "-c", str(conf)],
                 env={**lab.env, "WLR_BACKENDS": "headless", "WLR_LIBINPUT_NO_DEVICES": "1"},
-                stdout=(lab.root / "sway.log").open("wb"),
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
+                stdout=(lab.root / "sway.log").open("wb"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
             )
             procs.append(sway)
-
-            def sway_ready():
-                socks = glob.glob(f"{lab.xdg}/sway-ipc.*.{sway.pid}.sock")
-                disps = [p for p in glob.glob(f"{lab.xdg}/wayland-*") if not p.endswith(".lock")]
-                return (socks[0], os.path.basename(disps[0])) if socks and disps else None
-
-            swaysock, wayland = wait_until(sway_ready, "private headless sway")
+            swaysock, wayland = wait_until(lambda: (
+                (s[0], os.path.basename(d[0])) if (s := glob.glob(f"{lab.xdg}/sway-ipc.*.{sway.pid}.sock"))
+                and (d := [p for p in glob.glob(f"{lab.xdg}/wayland-*") if not p.endswith(".lock")]) else None
+            ), "private headless sway")
             desk_env = {**lab.env, "SWAYSOCK": swaysock, "WAYLAND_DISPLAY": wayland}
             procs.append(subprocess.Popen(["wtype", "-s", "3600000", "-k", "Shift_L"], env=desk_env))
             desk_proc = subprocess.Popen(
-                rozi_cmd(desktop, lab.rt, "sessions", "attach", SESSION),
-                env=desk_env,
-                stdout=(lab.root / "desktop.log").open("wb"),
-                stderr=subprocess.STDOUT,
-                stdin=subprocess.DEVNULL,
+                rozi_cmd(desktop, lab.rt, "sessions", "attach", SESSION), env=desk_env,
+                stdout=(lab.root / "desktop.log").open("wb"), stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
             )
             procs.append(desk_proc)
             sock = wait_until(lambda: next(iter(lab.control_sockets()), None), "rozi-desktop socket", timeout=30)
@@ -895,63 +772,48 @@ def scenario_desktop_input_to_frame(binary, desktop, probes):
             lab.wait_joined(ep)
             lab.wait_pane(pane, "READY_INTERACTIVE", *ep)
             lab.rozi(*ep, "focus", str(pane))
-            subprocess.run(["swaymsg", "[app_id=.*] focus"], env=desk_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            subprocess.run(["swaymsg", "[app_id=.*] focus"], env=desk_env,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=3.0)
             time.sleep(0.2)
-            crop = "40,120 120x120"
-            grim_us = []
+            crop, grim_us = "40,120 120x120", []
             for _ in range(5):
                 g0 = time.monotonic_ns()
-                subprocess.check_output(["grim", "-t", "ppm", "-g", crop, "-"], env=desk_env)
+                subprocess.check_output(["grim", "-t", "ppm", "-g", crop, "-"], env=desk_env, timeout=3.0)
                 grim_us.append((time.monotonic_ns() - g0) / 1000.0)
-            n_probes = min(probes, 10)
-            send_to_read, echo_to_pixel, send_to_pixel = [], [], []
-            missing = 0
-            last_tok = ""
-            t0 = time.monotonic()
-            d0 = cpu_ticks(desk_proc.pid)
-            s0 = cpu_ticks(lab.server_pid)
+            n_probes, s2r, e2p, s2p, missing, last_tok = min(probes, 10), [], [], [], 0, ""
+            t0, d0, s0 = time.monotonic(), cpu_ticks(desk_proc.pid), cpu_ticks(lab.server_pid)
             for seq in range(n_probes):
                 key = PROBE_KEYS[seq % len(PROBE_KEYS)]
-                last_tok = probe_token(seq, key)
-                expect = "green" if seq % 2 == 0 else "magenta"
-                send_ns = time.monotonic_ns()
-                subprocess.run(["wtype", "--", key], env=desk_env, check=True)
-                pix_ns = None
-                deadline = time.monotonic() + 5.0
-                while time.monotonic() < deadline:
-                    ppm = subprocess.check_output(["grim", "-t", "ppm", "-g", crop, "-"], env=desk_env)
-                    if classify_flip_color(ppm_mean_rgb(ppm)) == expect:
-                        pix_ns = time.monotonic_ns()
-                        break
-                rows = {
-                    r["seq"]: r
-                    for r in map(json.loads, (lab.root / "guest-interactive.jsonl").read_text(encoding="utf-8").splitlines())
-                }
+                last_tok, expect = probe_token(seq, key), ("green" if seq % 2 == 0 else "magenta")
+                send_ns, pix_ns = time.monotonic_ns(), None
+                try:
+                    subprocess.run(["wtype", "--", key], env=desk_env, check=True, timeout=3.0)
+                    deadline = time.monotonic() + 5.0
+                    while (rem := deadline - time.monotonic()) > 0:
+                        ppm = subprocess.check_output(["grim", "-t", "ppm", "-g", crop, "-"], env=desk_env, timeout=min(2.0, rem))
+                        if classify_flip_color(ppm_mean_rgb(ppm)) == expect:
+                            pix_ns = time.monotonic_ns()
+                            break
+                except subprocess.TimeoutExpired:
+                    pix_ns = None
+                rows = {r["seq"]: r for r in map(json.loads, (lab.root / "guest-interactive.jsonl").read_text(encoding="utf-8").splitlines())}
                 row = rows.get(seq)
                 if not row or row["token"] != last_tok or pix_ns is None:
                     missing += 1
                 else:
-                    send_to_read.append((row["read_ns"] - send_ns) / 1000.0)
-                    echo_to_pixel.append((pix_ns - row["echoed_ns"]) / 1000.0)
-                    send_to_pixel.append((pix_ns - send_ns) / 1000.0)
+                    s2r.append((row["read_ns"] - send_ns) / 1000.0)
+                    e2p.append((pix_ns - row["echoed_ns"]) / 1000.0)
+                    s2p.append((pix_ns - send_ns) / 1000.0)
                 time.sleep(0.05)
             elapsed = time.monotonic() - t0
             cap_ui = json.loads(lab.rozi(*ep, "capture-ui", "--format", "json"))["data"]["text"]
             return {
-                "scenario": "desktop_input_to_frame",
-                "status": "ok",
-                "ok": missing == 0 and last_tok in cap_ui,
+                "scenario": "desktop_input_to_frame", "status": "ok", "ok": missing == 0 and last_tok in cap_ui,
                 "boundary": "compositor_pixel_presentation (headless sway HEADLESS-1 crop via grim -t ppm)",
-                "probes": n_probes,
-                "missing": missing,
-                "grim_capture_overhead_us": percentiles(grim_us),
-                "send_to_guest_read_us": percentiles(send_to_read),
-                "guest_echo_to_compositor_pixel_us": percentiles(echo_to_pixel),
-                "send_to_compositor_pixel_us": percentiles(send_to_pixel),
-                "cpu_percent": {
-                    "client": cpu_pct(d0, cpu_ticks(desk_proc.pid), elapsed),
-                    "server": cpu_pct(s0, cpu_ticks(lab.server_pid), elapsed),
-                },
+                "probes": n_probes, "missing": missing, "grim_capture_overhead_us": percentiles(grim_us),
+                "send_to_guest_read_us": percentiles(s2r), "guest_echo_to_compositor_pixel_us": percentiles(e2p),
+                "send_to_compositor_pixel_us": percentiles(s2p),
+                "cpu_percent": {"client": cpu_pct(d0, cpu_ticks(desk_proc.pid), elapsed), "server": cpu_pct(s0, cpu_ticks(lab.server_pid), elapsed)},
                 "metrics": compact_metrics(lab.metrics(sock)),
                 "limitations": [
                     "send_to_guest_read_us includes wtype subprocess startup per key",
@@ -962,17 +824,12 @@ def scenario_desktop_input_to_frame(binary, desktop, probes):
             }
         finally:
             for proc in reversed(procs):
-                if proc.poll() is None:
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
+                stop_proc(proc)
 
 
 def binary_version(binary):
     with tempfile.TemporaryDirectory(prefix="rzv.", dir="/tmp") as tmp_rt:
-        return subprocess.check_output(rozi_cmd(binary, tmp_rt, "--version"), text=True).strip()
+        return subprocess.check_output(rozi_cmd(binary, tmp_rt, "--version"), text=True, timeout=10.0).strip()
 
 
 def main():
@@ -998,8 +855,7 @@ def main():
         "desktop_input_to_frame": lambda: scenario_desktop_input_to_frame(resolved, args.desktop, args.probes),
     }
     results = [runners[name]() for name in (args.scenario or list(ALL_SCENARIOS))]
-    report = {"binary": resolved, "version": binary_version(resolved), "results": results}
-    print(json.dumps(report, indent=2), flush=True)
+    print(json.dumps({"binary": resolved, "version": binary_version(resolved), "results": results}, indent=2), flush=True)
     return 0 if all(r.get("ok") for r in results) else 1
 
 

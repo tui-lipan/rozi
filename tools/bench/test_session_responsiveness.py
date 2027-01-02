@@ -1,7 +1,7 @@
 """Focused decoder and boundary tests for session-responsiveness.py."""
 import importlib.util
 from pathlib import Path
-import threading
+import tempfile
 import unittest
 from unittest import mock
 
@@ -66,18 +66,23 @@ class DecoderAndBoundaryTests(unittest.TestCase):
         self.assertEqual(suite.classify_flip_color(suite.ppm_mean_rgb(magenta)), "magenta")
         self.assertEqual(suite.classify_flip_color((40, 40, 40)), "other")
 
-    def test_watchdog_reports_both_early_completion_and_timeout_fire(self):
-        fired_early = threading.Event()
-        cancel, wd_fired, _ = suite.run_watchdog(0.5, fired_early.set)
-        self.assertTrue(cancel())
-        self.assertFalse(wd_fired.is_set())
-
-        fired_late = threading.Event()
-        cancel2, wd_fired2, thread = suite.run_watchdog(0.02, fired_late.set)
-        thread.join(timeout=1.0)
-        self.assertFalse(cancel2())
-        self.assertTrue(wd_fired2.is_set())
-        self.assertTrue(fired_late.is_set())
+    def test_paste_watchdog_only_releases_on_a_stalled_probe_and_never_resends(self):
+        for stalled in (True, False):
+            with self.subTest(stalled=stalled), tempfile.TemporaryDirectory() as home:
+                lab = mock.Mock(root=Path(home), server_pid=None)
+                release = lab.root / "raw.release"
+                client = mock.Mock(pid=None)
+                responses = [(1, 1)] * 3
+                if stalled:
+                    responses.insert(1, (None, None))
+                client.tracker.wait_token.side_effect = responses
+                with mock.patch.object(suite.time, "sleep"):
+                    suite.sample_probes(client, lab, 3, release_reader=release)
+                self.assertEqual(stalled, release.exists())
+                self.assertEqual(client.write.call_count, 3)
+                if stalled:
+                    waits = client.tracker.wait_token.call_args_list
+                    self.assertEqual(waits[1].args, waits[2].args)
 
     def test_lab_close_retains_root_when_sessions_kill_fails(self):
         lab = suite.Lab("/bin/true")

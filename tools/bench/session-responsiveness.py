@@ -178,7 +178,7 @@ class HostStreamTracker:
                 if rem <= 0:
                     # An unterminated synchronized update (?2026h without ?2026l) is not visible.
                     return None, None
-                self._cond.wait(timeout=min(rem, 0.05))
+                self._cond.wait(timeout=rem)
 
 
 def ppm_mean_rgb(data):
@@ -227,26 +227,6 @@ def cpu_pct(before, after, elapsed):
     if before is None or after is None or elapsed <= 0:
         return None
     return round((after - before) * 100.0 / os.sysconf("SC_CLK_TCK") / elapsed, 2)
-
-
-def run_watchdog(deadline_s, on_fire):
-    """Run `on_fire` after `deadline_s` unless cancelled; returns (cancel_fn, fired, thread)."""
-    fired, cancelled = threading.Event(), threading.Event()
-
-    def worker():
-        if not cancelled.wait(deadline_s):
-            fired.set()
-            on_fire()
-
-    thread = threading.Thread(target=worker, daemon=True)
-    thread.start()
-
-    def cancel():
-        cancelled.set()
-        thread.join(timeout=2)
-        return not fired.is_set()
-
-    return cancel, fired, thread
 
 
 def stop_proc(proc):
@@ -567,13 +547,20 @@ def compact_metrics(metrics):
     }
 
 
-def sample_probes(client, lab, count, delay_ms=35, jitter_ms=17):
+def sample_probes(client, lab, count, delay_ms=35, jitter_ms=17, *, release_reader=None):
     t0, c0, s0, records = time.monotonic(), cpu_ticks(client.pid), cpu_ticks(lab.server_pid), []
     for seq in range(count):
         key = PROBE_KEYS[seq % len(PROBE_KEYS)]
         tok, mark, send_ns = probe_token(seq, key), client.tracker.mark(), time.monotonic_ns()
         client.write(key.encode("ascii"))
-        bytes_ns, sync_ns = client.tracker.wait_token(tok, mark, timeout=TIMEOUT)
+        timeout = WATCHDOG_DEADLINE_S if release_reader else TIMEOUT
+        bytes_ns, sync_ns = client.tracker.wait_token(tok, mark, timeout=timeout)
+        if bytes_ns is None and release_reader:
+            # Release a stuck baseline so we can still measure its delayed
+            # response and verify the original paste without resending the key.
+            release_reader.touch()
+            release_reader = None
+            bytes_ns, sync_ns = client.tracker.wait_token(tok, mark)
         records.append((seq, tok, send_ns, bytes_ns, sync_ns))
         time.sleep((delay_ms + ((seq * 5) % jitter_ms)) / 1000.0)
     elapsed = time.monotonic() - t0
@@ -643,19 +630,21 @@ def scenario_paste_nonreading_raw(binary, probes):
         paste_thread.start()
         first_byte_path = lab.root / "raw.first_byte"
         wait_until(first_byte_path.exists, "raw pane first paste byte")
-        cancel_wd, wd_fired, _ = run_watchdog(WATCHDOG_DEADLINE_S, lambda: (lab.root / "raw.release").touch())
-        lat, cpu = sample_probes(inter_client, lab, min(probes, 20), delay_ms=25, jitter_ms=11)
-        completed_before_watchdog = cancel_wd()
-        (lab.root / "raw.release").touch()
+        release = lab.root / "raw.release"
+        try:
+            lat, cpu = sample_probes(inter_client, lab, probes, delay_ms=25, jitter_ms=11, release_reader=release)
+            stalled = release.exists()
+        finally:
+            release.touch()
         paste_thread.join(timeout=TIMEOUT)
         lab.wait_pane(raw_pane, "RAW_DONE")
         raw_res = json.loads((lab.root / "raw-result.json").read_text(encoding="utf-8"))
         raw_ok = raw_res["received_bytes"] == PASTE_BYTES and raw_res["sha256"] == expected_sha
-        ok = lat["missing"] == 0 and lat["last_token"] in lab.capture_pane(inter_pane, *inter_client.ep)["text"] and raw_ok
+        ok = lat["missing"] == 0 and lat["last_token"] in lab.capture_pane(inter_pane, *inter_client.ep)["text"] and raw_ok and not stalled
         return {
             "scenario": "paste_nonreading_raw", "ok": ok, "paste_bytes": PASTE_BYTES,
             "raw_first_byte_observed": first_byte_path.exists(), "watchdog_deadline_s": WATCHDOG_DEADLINE_S,
-            "released_by_watchdog": wd_fired.is_set(), "completed_while_raw_blocked": completed_before_watchdog,
+            "released_by_watchdog": stalled, "completed_while_raw_blocked": not stalled,
             "raw_payload_verified": raw_ok, "raw_received_bytes": raw_res["received_bytes"],
             "latency": lat, "cpu_percent": cpu, "metrics": compact_metrics(lab.metrics(inter_client.socket)),
         }
@@ -679,25 +668,31 @@ def scenario_continuous_resize(binary, probes, rows=500):
             lambda: (s := synced_sizes()) and all(s[p][0] < initial_sizes[p][0] for p in all_panes) and s,
             "distinct narrowed 104x32 pane geometry",
         )
-        steps, done = [(104 + (i % 15) * 4, 32 + (i % 9) * 2) for i in range(45)], threading.Event()
+        stop, done = threading.Event(), threading.Event()
+        steps = 0
 
         def sweep():
-            for cols, rows_h in steps:
-                client.resize(cols, rows_h)
+            nonlocal steps
+            while steps < 45 or not stop.is_set():
+                client.resize(104 + (steps % 15) * 4, 32 + (steps % 9) * 2)
+                steps += 1
                 time.sleep(0.035)
             client.resize(160, 48)
             done.set()
 
         thread = threading.Thread(target=sweep, daemon=True)
         thread.start()
-        lat, cpu = sample_probes(client, lab, min(probes, 25), delay_ms=45, jitter_ms=13)
+        try:
+            lat, cpu = sample_probes(client, lab, probes, delay_ms=45, jitter_ms=13)
+        finally:
+            stop.set()
         thread.join(timeout=TIMEOUT)
         returned = bool(wait_until(lambda: synced_sizes() == initial_sizes, "return to initial 160x48 pane geometry"))
         hist_verified = verify_history_panes(lab, client, hist, rows)
         ok = (lat["missing"] == 0 and lat["last_token"] in lab.capture_pane(inter_pane, *client.ep)["text"]
               and hist_verified == len(hist) and returned and done.is_set())
         return {
-            "scenario": "continuous_resize", "ok": ok, "panes": len(all_panes), "resize_steps": len(steps),
+            "scenario": "continuous_resize", "ok": ok, "panes": len(all_panes), "resize_steps": steps,
             "narrow_geometry_verified": bool(narrow_sizes), "returned_to_initial_geometry": returned,
             "history_panes_verified": hist_verified, "latency": lat, "cpu_percent": cpu,
             "metrics": compact_metrics(lab.metrics(client.socket)),
@@ -721,7 +716,7 @@ def scenario_deep_history_attach(binary, probes, rows=5000):
 
         thread = threading.Thread(target=attach_second, daemon=True)
         thread.start()
-        lat, cpu = sample_probes(c1, lab, min(probes, 25), delay_ms=25, jitter_ms=11)
+        lat, cpu = sample_probes(c1, lab, probes, delay_ms=25, jitter_ms=11)
         thread.join(timeout=TIMEOUT)
         c2 = attach_info["client"]
         wait_until(
@@ -780,9 +775,9 @@ def scenario_desktop_input_to_frame(binary, desktop, probes):
                 g0 = time.monotonic_ns()
                 subprocess.check_output(["grim", "-t", "ppm", "-g", crop, "-"], env=desk_env, timeout=3.0)
                 grim_us.append((time.monotonic_ns() - g0) / 1000.0)
-            n_probes, s2r, e2p, s2p, missing, last_tok = min(probes, 10), [], [], [], 0, ""
+            records = []
             t0, d0, s0 = time.monotonic(), cpu_ticks(desk_proc.pid), cpu_ticks(lab.server_pid)
-            for seq in range(n_probes):
+            for seq in range(probes):
                 key = PROBE_KEYS[seq % len(PROBE_KEYS)]
                 last_tok, expect = probe_token(seq, key), ("green" if seq % 2 == 0 else "magenta")
                 send_ns, pix_ns = time.monotonic_ns(), None
@@ -796,7 +791,12 @@ def scenario_desktop_input_to_frame(binary, desktop, probes):
                             break
                 except subprocess.TimeoutExpired:
                     pix_ns = None
-                rows = {r["seq"]: r for r in map(json.loads, (lab.root / "guest-interactive.jsonl").read_text(encoding="utf-8").splitlines())}
+                records.append((seq, last_tok, send_ns, pix_ns))
+                time.sleep(0.05)
+            elapsed = time.monotonic() - t0
+            rows = {r["seq"]: r for r in map(json.loads, (lab.root / "guest-interactive.jsonl").read_text(encoding="utf-8").splitlines())}
+            s2r, e2p, s2p, missing = [], [], [], 0
+            for seq, last_tok, send_ns, pix_ns in records:
                 row = rows.get(seq)
                 if not row or row["token"] != last_tok or pix_ns is None:
                     missing += 1
@@ -804,13 +804,11 @@ def scenario_desktop_input_to_frame(binary, desktop, probes):
                     s2r.append((row["read_ns"] - send_ns) / 1000.0)
                     e2p.append((pix_ns - row["echoed_ns"]) / 1000.0)
                     s2p.append((pix_ns - send_ns) / 1000.0)
-                time.sleep(0.05)
-            elapsed = time.monotonic() - t0
             cap_ui = json.loads(lab.rozi(*ep, "capture-ui", "--format", "json"))["data"]["text"]
             return {
                 "scenario": "desktop_input_to_frame", "status": "ok", "ok": missing == 0 and last_tok in cap_ui,
                 "boundary": "compositor_pixel_presentation (headless sway HEADLESS-1 crop via grim -t ppm)",
-                "probes": n_probes, "missing": missing, "grim_capture_overhead_us": percentiles(grim_us),
+                "probes": probes, "missing": missing, "grim_capture_overhead_us": percentiles(grim_us),
                 "send_to_guest_read_us": percentiles(s2r), "guest_echo_to_compositor_pixel_us": percentiles(e2p),
                 "send_to_compositor_pixel_us": percentiles(s2p),
                 "cpu_percent": {"client": cpu_pct(d0, cpu_ticks(desk_proc.pid), elapsed), "server": cpu_pct(s0, cpu_ticks(lab.server_pid), elapsed)},
@@ -843,6 +841,8 @@ def main():
     parser.add_argument("--scenario", action="append", choices=ALL_SCENARIOS, help="scenario (repeatable; default: all)")
     parser.add_argument("--probes", type=int, default=30, help="probes per scenario (default: 30)")
     args = parser.parse_args()
+    if args.probes < 1:
+        parser.error("--probes must be positive")
     if sys.platform != "linux":
         parser.error("requires Linux PTYs and /proc")
     resolved = str(Path(args.binary).resolve(strict=True))

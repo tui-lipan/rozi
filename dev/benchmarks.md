@@ -564,3 +564,38 @@ adding each name's size overstates storage. Include files under
 builds. Report producer ring files separately. Use `/proc/PID/io` read-byte deltas per frame to
 check that the client stopped copying pixels. Keep these diagnostics separate from wire-tap CPU
 samples and retain process start identities alongside counters.
+
+## Session responsiveness regression suite
+
+`tools/bench/session-responsiveness.py` runs isolated end-to-end responsiveness scenarios against
+already-built release `rozi` (and optionally `rozi-desktop`) binaries on Linux. Every command
+passes `--runtime-dir` first inside a private temporary root with private `HOME`/`XDG_RUNTIME_DIR`
+so live sessions and the live desktop are never touched. Output is one JSON report; a content or
+checksum mismatch exits non-zero.
+
+```sh
+cargo build --locked --release
+cargo build --locked --release --manifest-path desktop/Cargo.toml
+python3 tools/bench/session-responsiveness.py target/release/rozi \
+  --desktop desktop/target/release/rozi-desktop
+```
+
+Select one scenario with `--scenario NAME` (`idle_terminal`, `cross_pane_flood`,
+`paste_nonreading_raw`, `continuous_resize`, `deep_history_attach`, `desktop_input_to_frame`).
+
+- **Terminal boundary (`host_tty_bytes_submitted`)**: attaches `rozi` inside a Python-owned
+  `pty.openpty()` master, writes single keys, and timestamps each probe's disjoint-alphabet token
+  (and `\x1b[?2026l` sync end when emitted) on the PTY master read. This measures bytes submitted
+  by the client to the host PTY, not host terminal emulator or GPU scanout.
+- **Desktop boundary (`compositor_pixel_presentation`)**: attaches `rozi-desktop` inside a private
+  headless `sway` (`WLR_BACKENDS=headless`, private `XDG_RUNTIME_DIR`), injects keys with `wtype`,
+  and polls `grim -t ppm` on a small pane crop for high-contrast color flips alongside `capture-ui`
+  and `metrics --format json`. Input timing includes `wtype` startup, pixel timing is quantized by
+  the reported `grim_capture_overhead_us`, and `rozi-desktop` currently leaves
+  `terminal_graphics.frames_written` at zero without native desktop frame instrumentation.
+- **Workload checks**: `cross_pane_flood` verifies zero lost tokens and live flood completion;
+  `paste_nonreading_raw` sends a 64 KiB bracketed paste to a raw-mode nonreading pane while probing
+  a second pane (releasing after 2.5 s if blocked to quantify stalls without hanging) and verifies
+  the exact 65,536-byte SHA-256; `continuous_resize` sweeps host PTY dimensions across 4 populated
+  panes and verifies final geometry convergence and reflow; `deep_history_attach` attaches a second
+  client to 4 panes × 5,000 rows while probing client 1 and verifies full scrollback SHA-256 parity.

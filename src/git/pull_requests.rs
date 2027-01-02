@@ -496,12 +496,12 @@ fn query(branches: &[&str], heads: &BTreeMap<&str, Head<'_>>) -> String {
         // JSON string escaping is also GraphQL string escaping; branch names are never query code.
         let branch = serde_json::to_string(branch).expect("serialize branch");
         query.push_str(&format!(
-            "b{index}:pullRequests(headRefName:{branch},first:10,orderBy:{{field:CREATED_AT,direction:DESC}}){{nodes{{number state isDraft isCrossRepository headRefOid headRepositoryOwner{{login}}}}}}"
+            "b{index}:pullRequests(headRefName:{branch},first:10,orderBy:{{field:CREATED_AT,direction:DESC}}){{nodes{{id number state isDraft isCrossRepository headRefOid headRepositoryOwner{{login}}}}}}"
         ));
         if let Some(head) = head {
             let head = serde_json::to_string(head).expect("serialize commit");
             query.push_str(&format!(
-                "c{index}:object(oid:{head}){{... on Commit{{statusCheckRollup{{state}}}}}}"
+                "c{index}:object(oid:{head}){{... on Commit{{statusCheckRollup{{state}} associatedPullRequests(first:10){{nodes{{id mergeCommit{{oid}}}}}}}}}}"
             ));
         }
     }
@@ -540,11 +540,13 @@ fn fetch(
                 .as_array()
                 .ok_or("invalid GitHub status")?;
             let head = heads.get(branch);
+            let commit = &repository[format!("c{index}")];
             let Some(status) = find_status(
                 nodes,
                 head.map(|head| head.oid),
                 head.and_then(|head| head.owner),
-                repository[format!("c{index}")]["statusCheckRollup"]["state"].as_str(),
+                commit["statusCheckRollup"]["state"].as_str(),
+                |local, pr| merged_includes(cwd, local, pr, commit),
             ) else {
                 continue;
             };
@@ -629,6 +631,47 @@ fn merged_head(nodes: &[serde_json::Value], tip: &str) -> bool {
         .any(|pr| pr["headRefOid"].as_str() == Some(tip))
 }
 
+/// A checkout can predate the final push. GitHub can identify the PR that introduced
+/// its commit even when the final head was never fetched (including squash merges).
+/// The merge result itself also has that association, but is not part of the PR branch.
+fn merged_includes(
+    cwd: &Path,
+    local: &str,
+    pr: &serde_json::Value,
+    commit: &serde_json::Value,
+) -> bool {
+    if let Some(id) = pr["id"].as_str()
+        && let Some(associated) = commit["associatedPullRequests"]["nodes"].as_array()
+        && let Some(found) = associated
+            .iter()
+            .find(|node| node["id"].as_str() == Some(id))
+    {
+        return found["mergeCommit"]["oid"]
+            .as_str()
+            .is_some_and(|oid| oid != local);
+    }
+
+    // Keep the ancestry check local and only pass a full object ID from GitHub to Git.
+    let Some(tip) = pr["headRefOid"]
+        .as_str()
+        .filter(|oid| oid.len() == local.len() && oid.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    else {
+        return false;
+    };
+    command::run_with_env(
+        cwd,
+        &[
+            "merge-base".into(),
+            "--is-ancestor".into(),
+            local.into(),
+            tip.into(),
+        ],
+        &[("GIT_NO_LAZY_FETCH".into(), "1".into())],
+        command::BROWSE_TIMEOUT,
+    )
+    .is_ok_and(|output| output.status == Some(0))
+}
+
 /// `owner` is the push remote's owner. Without one, only same-repository PRs count as pushed from
 /// this checkout.
 fn find_status(
@@ -636,6 +679,7 @@ fn find_status(
     local_head: Option<&str>,
     owner: Option<&str>,
     checks: Option<&str>,
+    merged_includes: impl Fn(&str, &serde_json::Value) -> bool,
 ) -> Option<PullRequestStatus> {
     nodes.iter().find_map(|pr| {
         let pushed_here = match owner {
@@ -644,46 +688,29 @@ fn find_status(
                 .is_some_and(|login| login.eq_ignore_ascii_case(owner)),
             None => pr["isCrossRepository"] == false,
         };
-        // PRs from another head repository and terminal PRs must identify the current work by
-        // commit.
-        if !pushed_here && (local_head.is_none() || local_head != pr["headRefOid"].as_str()) {
+        let exact = local_head.is_some() && local_head == pr["headRefOid"].as_str();
+        if !exact && !pushed_here {
             return None;
         }
-        parse_status(pr, local_head, checks)
-    })
-}
-
-fn parse_status(
-    pr: &serde_json::Value,
-    local_head: Option<&str>,
-    checks: Option<&str>,
-) -> Option<PullRequestStatus> {
-    if matches!(pr["state"].as_str(), Some("MERGED" | "CLOSED"))
-        && (local_head.is_none() || local_head != pr["headRefOid"].as_str())
-    {
-        return None;
-    }
-    let status = match pr["state"].as_str()? {
-        "MERGED" => WorkStatus::Merged,
-        "CLOSED" => WorkStatus::Closed,
-        "OPEN" if pr["isDraft"] == true => WorkStatus::Draft,
-        "OPEN" => {
-            if local_head.is_none() || local_head != pr["headRefOid"].as_str() {
-                WorkStatus::Open
-            } else {
-                match checks {
-                    Some("SUCCESS") => WorkStatus::Passed,
-                    Some("FAILURE" | "ERROR") => WorkStatus::Failed,
-                    Some("PENDING" | "EXPECTED") => WorkStatus::Running,
-                    _ => WorkStatus::Open,
-                }
+        let status = match pr["state"].as_str()? {
+            "MERGED" if exact || local_head.is_some_and(|oid| merged_includes(oid, pr)) => {
+                WorkStatus::Merged
             }
-        }
-        _ => return None,
-    };
-    Some(PullRequestStatus {
-        number: pr["number"].as_u64()?,
-        status,
+            "CLOSED" if exact => WorkStatus::Closed,
+            "OPEN" if pr["isDraft"] == true => WorkStatus::Draft,
+            "OPEN" if !exact => WorkStatus::Open,
+            "OPEN" => match checks {
+                Some("SUCCESS") => WorkStatus::Passed,
+                Some("FAILURE" | "ERROR") => WorkStatus::Failed,
+                Some("PENDING" | "EXPECTED") => WorkStatus::Running,
+                _ => WorkStatus::Open,
+            },
+            _ => return None,
+        };
+        Some(PullRequestStatus {
+            number: pr["number"].as_u64()?,
+            status,
+        })
     })
 }
 
@@ -799,11 +826,7 @@ mod tests {
     }
 
     fn parse_status(pr: &serde_json::Value, head: Option<&str>) -> Option<PullRequestStatus> {
-        super::parse_status(
-            pr,
-            head,
-            pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"].as_str(),
-        )
+        find_status(std::slice::from_ref(pr), head)
     }
 
     fn find_status(nodes: &[serde_json::Value], head: Option<&str>) -> Option<PullRequestStatus> {
@@ -813,7 +836,7 @@ mod tests {
             .and_then(|pr| {
                 pr["commits"]["nodes"][0]["commit"]["statusCheckRollup"]["state"].as_str()
             });
-        super::find_status(nodes, head, None, checks)
+        super::find_status(nodes, head, None, checks, |_, _| false)
     }
 
     fn pr(state: &str, draft: bool, ci: Option<&str>) -> serde_json::Value {
@@ -973,13 +996,103 @@ mod tests {
         fork["isCrossRepository"] = true.into();
         fork["headRepositoryOwner"] = serde_json::json!({"login": "Adam"});
         let nodes = [upstream, fork];
-        let status = super::find_status(&nodes, Some("new"), Some("adam"), None).unwrap();
+        let status =
+            super::find_status(&nodes, Some("new"), Some("adam"), None, |_, _| false).unwrap();
         assert_eq!(status.number, 119);
-        let status = super::find_status(&nodes, Some("new"), Some("tui-lipan"), None).unwrap();
+        let status =
+            super::find_status(&nodes, Some("new"), Some("tui-lipan"), None, |_, _| false).unwrap();
         assert_eq!(status.number, 120);
-        let status = super::find_status(&nodes, Some("older"), Some("tui-lipan"), None).unwrap();
+        let status =
+            super::find_status(&nodes, Some("older"), Some("tui-lipan"), None, |_, _| false)
+                .unwrap();
         assert_eq!(status.number, 120, "newest PR wins once the commit matches");
-        assert!(super::find_status(&nodes[..1], Some("new"), Some("adam"), None).is_none());
+        assert!(
+            super::find_status(&nodes[..1], Some("new"), Some("adam"), None, |_, _| false)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn an_unfetched_pr_head_can_match_the_checkout_through_github() {
+        let mut merged = pr("MERGED", false, None);
+        merged["id"] = "pr-id".into();
+        let commit = serde_json::json!({
+            "associatedPullRequests": {"nodes": [{"id":"pr-id", "mergeCommit":{"oid":"squash"}}]}
+        });
+        let status = |pr: &serde_json::Value, local: &str| {
+            super::find_status(
+                std::slice::from_ref(pr),
+                Some(local),
+                None,
+                Some("FAILURE"),
+                |oid, candidate| merged_includes(Path::new(""), oid, candidate, &commit),
+            )
+        };
+        assert_eq!(
+            status(&merged, "earlier").unwrap().status,
+            WorkStatus::Merged
+        );
+        assert!(status(&merged, "squash").is_none());
+        merged["id"] = "other-id".into();
+        assert!(status(&merged, "earlier").is_none());
+        merged["id"] = "pr-id".into();
+        merged["isCrossRepository"] = true.into();
+        assert!(status(&merged, "earlier").is_none());
+        merged["isCrossRepository"] = false.into();
+        merged["state"] = "CLOSED".into();
+        assert!(status(&merged, "earlier").is_none());
+    }
+
+    #[test]
+    fn a_merged_pr_includes_earlier_commits_but_not_new_or_diverged_work() {
+        if !crate::platform::command::program_exists("git") {
+            return;
+        }
+        let repo = github_repository();
+        let cwd = repo.path();
+        let commit = |message: &str| {
+            git(
+                cwd,
+                &[
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=t@example.com",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    message,
+                ],
+            );
+            let oid = command::checked(
+                cwd,
+                &["rev-parse".into(), "HEAD".into()],
+                command::WORKTREE_LIST_TIMEOUT,
+            )
+            .unwrap();
+            String::from_utf8(oid).unwrap().trim().to_owned()
+        };
+        let earlier = commit("earlier");
+        commit("middle");
+        let tip = commit("final");
+        let newer = commit("new work");
+        git(cwd, &["checkout", "-q", "--detach", &earlier]);
+        let diverged = commit("different work");
+        let mut merged = pr("MERGED", false, None);
+        merged["headRefOid"] = tip.into();
+        let status = |head: &str| {
+            super::find_status(
+                std::slice::from_ref(&merged),
+                Some(head),
+                None,
+                None,
+                |local, pr| merged_includes(cwd, local, pr, &serde_json::Value::Null),
+            )
+        };
+        assert_eq!(status(&earlier).map(|p| p.status), Some(WorkStatus::Merged));
+        assert!(status(&newer).is_none());
+        assert!(status(&diverged).is_none());
     }
 
     #[test]
@@ -1137,6 +1250,7 @@ mod tests {
             ),
         );
         assert_eq!(query.matches("statusCheckRollup").count(), 2);
+        assert_eq!(query.matches("associatedPullRequests").count(), 2);
         assert!(!query.contains("commits(last:"));
         assert!(query.contains("c0:object(oid:\"abc\")"));
         assert!(query.contains("first:10"));

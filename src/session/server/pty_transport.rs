@@ -294,6 +294,9 @@ struct CommandQueue {
     packets: VecDeque<Vec<u8>>,
     bytes: usize,
     policy: Option<Vec<u8>>,
+    // The latest size and the number of input packets ahead of it. A full
+    // input queue must still let a second move update the original PTY.
+    resize: Option<(usize, Vec<u8>)>,
     waiting: bool,
     closed: bool,
 }
@@ -319,11 +322,25 @@ impl Commands {
                 self.changed.notify_all();
                 return Ok(());
             }
+            if tag == RESIZE {
+                // A newer size replaces the pending one at its original
+                // position, before any input already queued after it.
+                let ahead = state
+                    .resize
+                    .as_ref()
+                    .map_or(state.packets.len(), |(ahead, _)| *ahead);
+                state.resize = Some((ahead, frame(tag, payload)?));
+                self.changed.notify_all();
+                return Ok(());
+            }
             // Charge the actual retained packet, including its queue slot.
             // Appending a key to pending input costs just that key.
-            let merge = tag == INPUT
-                && bulk.is_none()
-                && state.packets.back().is_some_and(|p| p[0] == INPUT);
+            let merge = bulk.is_none()
+                && !state.packets.is_empty()
+                && state
+                    .resize
+                    .as_ref()
+                    .is_none_or(|(ahead, _)| *ahead < state.packets.len());
             let cost = if merge {
                 payload.len()
             } else {
@@ -341,7 +358,7 @@ impl Commands {
                         Some(packet) => packet,
                         None => frame(tag, payload)?,
                     });
-                    if !state.waiting || tag != INPUT {
+                    if !state.waiting {
                         self.changed.notify_all();
                     }
                 }
@@ -361,11 +378,18 @@ impl Commands {
                 return Some(policy);
             }
             let waiting = state.waiting;
-            if let Some(packet) = state.packets.pop_front_if(|p| !waiting || p[0] != INPUT) {
+            // Preserve send order unless an outstanding input is blocking
+            // the next packet. Resize must reach the child even then.
+            if let Some((_, size)) = state.resize.take_if(|(ahead, _)| *ahead == 0 || waiting) {
+                self.changed.notify_all();
+                return Some(size);
+            }
+            if !waiting && let Some(packet) = state.packets.pop_front() {
                 state.bytes -= packet.len() + size_of::<Vec<u8>>();
-                if input_ack && packet[0] == INPUT {
-                    state.waiting = true;
+                if let Some((ahead, _)) = &mut state.resize {
+                    *ahead -= 1;
                 }
+                state.waiting = input_ack;
                 self.changed.notify_all();
                 return Some(packet);
             }
@@ -1035,9 +1059,10 @@ mod tests {
         let pty = ServerPty::spawn(
             TerminalPtyConfig::new("/bin/sh")
                 .arg("-c")
-                .arg(r#"stty raw -echo; printf R; read go < "$1"; exec cat"#)
+                .arg(r#"stty raw -echo; printf R; read go < "$1"; head -c "$2"; stty size"#)
                 .arg("relay")
-                .arg(gate.to_str().unwrap()),
+                .arg(gate.to_str().unwrap())
+                .arg((2 * FRAME_LIMIT + 10).to_string()),
             Arc::clone(&source),
             None,
             7,
@@ -1045,7 +1070,6 @@ mod tests {
         )
         .unwrap();
         assert!(source.wait_for_item_or_wake(0, TIMEOUT));
-        assert!(source.try_pop().is_some());
         let (done, completion) = mpsc::channel();
         let mut bytes = vec![b'x'; FRAME_LIMIT];
         assert!(
@@ -1055,7 +1079,7 @@ mod tests {
             .unwrap()
         );
 
-        let transfer = |pty: ServerPty, tail: &[u8]| {
+        let transfer = |pty: ServerPty, tail: &[u8], cols| {
             drop(pty.output.route.lock().unwrap());
             let pending = pty.offer().unwrap();
             let destination = Arc::new(ByteQueue::new(1024 * 1024));
@@ -1064,11 +1088,15 @@ mod tests {
                 .connect(Arc::clone(&destination), 42, 11)
                 .unwrap();
             pending.commit(pty);
+            // Wait for the initial sample and ready byte on every hop. An
+            // earlier disconnect can break the startup write and cancel
+            // the paste without the command reader ever observing EOF.
+            assert!(destination.wait_for_item_or_wake(0, TIMEOUT));
             moved.write(tail).unwrap();
             // The input worker has written the tail to the socket once it
             // takes this following resize. The PTY still cannot absorb it.
             moved
-                .resize_with_cell_size(90, 30, TerminalCellSize::default())
+                .resize_with_cell_size(cols, 30, TerminalCellSize::default())
                 .unwrap();
             let Backend::Relay(remote) = &moved.backend else {
                 unreachable!()
@@ -1076,13 +1104,16 @@ mod tests {
             let commands = &remote.commands;
             let (state, _) = commands
                 .changed
-                .wait_timeout_while(commands.state.lock().unwrap(), TIMEOUT, |s| s.bytes != 0)
+                .wait_timeout_while(commands.state.lock().unwrap(), TIMEOUT, |s| {
+                    s.bytes != 0 || s.resize.is_some()
+                })
                 .unwrap();
             assert_eq!(state.bytes, 0);
+            assert!(state.resize.is_none());
             drop(state);
             (destination, moved)
         };
-        let (events, moved) = transfer(pty, b"first");
+        let (events, moved) = transfer(pty, b"first", 90);
         let (events, moved) = if chained {
             // Completely fill the intermediate queue too.
             bytes.fill(b'y');
@@ -1091,16 +1122,19 @@ mod tests {
                 moved.write(b"more").unwrap_err().kind(),
                 io::ErrorKind::WouldBlock
             );
-            transfer(moved, b"last")
+            transfer(moved, b"last", 97)
         } else {
             (events, moved)
         };
         drop(bytes);
+        assert!(matches!(events.try_pop(),
+            Some(ServerEvent::Pty(_, _, _, TerminalPtyEvent::Output(bytes))) if bytes.as_ref() == b"R"
+        ));
         if drain {
             moved.write(b"!").unwrap();
             release.write_all(b"go\n").unwrap();
             let mut seen = Vec::new();
-            while seen.len() < 2 * FRAME_LIMIT + 10 {
+            while seen.last() != Some(&b'\n') {
                 assert!(events.wait_for_item_or_wake(events.wakes(), TIMEOUT));
                 let Some(ServerEvent::Pty(_, _, _, TerminalPtyEvent::Output(chunk))) =
                     events.try_pop()
@@ -1116,9 +1150,12 @@ mod tests {
                     .iter()
                     .all(|&b| b == b'y')
             );
-            assert_eq!(&seen[2 * FRAME_LIMIT + 5..], b"last!");
+            assert_eq!(&seen[2 * FRAME_LIMIT + 5..2 * FRAME_LIMIT + 10], b"last!");
+            assert_eq!(
+                String::from_utf8_lossy(&seen[2 * FRAME_LIMIT + 10..]).trim(),
+                "30 97"
+            );
             completion.recv_timeout(TIMEOUT).unwrap().unwrap();
-            moved.kill().unwrap();
         } else {
             if chained {
                 let Backend::Relay(remote) = &moved.backend else {
@@ -1154,7 +1191,7 @@ mod tests {
 
     #[test]
     fn moving_twice_keeps_the_same_child_and_retires_both_relays() {
-        let (source, pty) = spawn("read x; echo got:$x; exit 31");
+        let (source, pty) = spawn("read x; echo got:$x; stty size; exit 31");
         let intermediate = Arc::new(ByteQueue::new(1024 * 1024));
         let destination = Arc::new(ByteQueue::new(1024 * 1024));
         let first = pty.offer().unwrap();
@@ -1173,9 +1210,12 @@ mod tests {
             .unwrap();
         pending.commit(second);
         intermediate.close();
+        last.resize_with_cell_size(99, 33, TerminalCellSize::default())
+            .unwrap();
         last.write(b"final\n").unwrap();
         let (text, status) = result(&destination, 4, 5);
         assert!(text.contains("got:final"));
+        assert!(text.contains("33 99"));
         assert_eq!(status, 31);
     }
 

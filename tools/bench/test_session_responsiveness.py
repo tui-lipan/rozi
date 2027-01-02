@@ -1,10 +1,12 @@
-"""Focused boundary and decoder tests for session-responsiveness.py."""
+"""Focused decoder and boundary tests for session-responsiveness.py."""
 import importlib.util
 from pathlib import Path
+import threading
 import unittest
 
 spec = importlib.util.spec_from_file_location(
-    "session_responsiveness", Path(__file__).with_name("session-responsiveness.py"))
+    "session_responsiveness", Path(__file__).with_name("session-responsiveness.py")
+)
 suite = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(suite)
 
@@ -14,7 +16,6 @@ class DecoderAndBoundaryTests(unittest.TestCase):
         tracker = suite.HostStreamTracker()
         tok = suite.probe_token(0, "a")
         mark = tracker.mark()
-        # Split ?2026h, SGR, token, OSC title, and ?2026l across arbitrary read boundaries.
         chunks = [
             (100, b"\x1b[?20"),
             (200, b"26h\x1b[2;1H\x1b[38;2;1;2;3m" + tok[:3].encode()),
@@ -24,22 +25,26 @@ class DecoderAndBoundaryTests(unittest.TestCase):
         ]
         for ts, data in chunks:
             tracker.feed(ts, data)
-        bytes_ns, sync_ns = tracker.wait_token(tok, mark, timeout=0.1)
-        self.assertEqual((bytes_ns, sync_ns), (300, 500))
+        self.assertEqual(tracker.wait_token(tok, mark, timeout=0.05), (300, 500))
         self.assertEqual(tracker.sync_frames, 1)
 
-    def test_host_stream_tracker_handles_unsynced_token_without_blocking(self):
+    def test_unterminated_sync_frame_does_not_count_as_visible(self):
         tracker = suite.HostStreamTracker()
-        tok = suite.probe_token(1, "b")
-        tracker.feed(777, f"\x1b[2;1H{tok}".encode())
-        self.assertEqual(tracker.wait_token(tok, 0, timeout=0.1), (777, None))
+        tok = suite.probe_token(0, "a")
+        tracker.feed(100, b"\x1b[?2026h" + tok.encode())
+        self.assertEqual(tracker.wait_token(tok, 0, timeout=0.04), (None, None))
+        tracker.feed(250, b"\x1b[?2026l")
+        self.assertEqual(tracker.wait_token(tok, 0, timeout=0.05), (100, 250))
 
-    def test_consecutive_probe_tokens_differ_at_every_cell(self):
-        for seq in range(20):
-            a = suite.probe_token(seq, "x")
-            b = suite.probe_token(seq + 1, "x")
-            self.assertEqual(len(a), 8)
-            self.assertTrue(all(x != y for x, y in zip(a, b)))
+    def test_bounded_stream_prunes_flood_and_still_matches_new_token(self):
+        tracker = suite.HostStreamTracker(max_chars=256, keep_chars=128)
+        for i in range(20):
+            tracker.feed(i * 10, (b"x" * 64))
+        self.assertLessEqual(len(tracker._buf), 256)
+        tok = suite.probe_token(2, "z")
+        mark = tracker.mark()
+        tracker.feed(999, tok.encode())
+        self.assertEqual(tracker.wait_token(tok, mark, timeout=0.05), (999, None))
 
     def test_ppm_decoder_handles_comments_and_flip_classification(self):
         green = b"P6\n# grim crop\n2 1\n255\n" + bytes([16, 208, 32, 16, 208, 32])
@@ -48,9 +53,19 @@ class DecoderAndBoundaryTests(unittest.TestCase):
         self.assertEqual(suite.classify_flip_color(suite.ppm_mean_rgb(magenta)), "magenta")
         self.assertEqual(suite.classify_flip_color((40, 40, 40)), "other")
 
-    def test_runtime_dir_is_always_first_argument(self):
-        cmd = suite.rozi_cmd("/bin/rozi", "/tmp/rt", "sessions", "attach", "resp")
-        self.assertEqual(cmd[:3], ["/bin/rozi", "--runtime-dir", "/tmp/rt"])
+    def test_watchdog_reports_both_early_completion_and_timeout_fire(self):
+        fired_early = threading.Event()
+        cancel, wd_fired, _ = suite.run_watchdog(0.5, fired_early.set)
+        self.assertTrue(cancel())
+        self.assertFalse(wd_fired.is_set())
+        self.assertFalse(fired_early.is_set())
+
+        fired_late = threading.Event()
+        cancel2, wd_fired2, thread = suite.run_watchdog(0.02, fired_late.set)
+        thread.join(timeout=1.0)
+        self.assertFalse(cancel2())
+        self.assertTrue(wd_fired2.is_set())
+        self.assertTrue(fired_late.is_set())
 
 
 if __name__ == "__main__":

@@ -585,8 +585,9 @@ Select one scenario with `--scenario NAME` (`idle_terminal`, `cross_pane_flood`,
 
 - **Terminal boundary (`host_tty_bytes_submitted`)**: attaches `rozi` inside a Python-owned
   `pty.openpty()` master, writes single keys, and timestamps each probe's disjoint-alphabet token
-  (and `\x1b[?2026l` sync end when emitted) on the PTY master read. This measures bytes submitted
-  by the client to the host PTY, not host terminal emulator or GPU scanout.
+  on the PTY master read (and `\x1b[?2026l` when emitted; an unterminated `\x1b[?2026h` frame
+  never counts as visible). This measures bytes submitted by the client to the host PTY, not host
+  terminal emulator or GPU scanout.
 - **Desktop boundary (`compositor_pixel_presentation`)**: attaches `rozi-desktop` inside a private
   headless `sway` (`WLR_BACKENDS=headless`, private `XDG_RUNTIME_DIR`), injects keys with `wtype`,
   and polls `grim -t ppm` on a small pane crop for high-contrast color flips alongside `capture-ui`
@@ -594,8 +595,10 @@ Select one scenario with `--scenario NAME` (`idle_terminal`, `cross_pane_flood`,
   the reported `grim_capture_overhead_us`, and `rozi-desktop` currently leaves
   `terminal_graphics.frames_written` at zero without native desktop frame instrumentation.
 - **Workload checks**: `cross_pane_flood` verifies zero lost tokens and live flood completion;
-  `paste_nonreading_raw` sends a 64 KiB bracketed paste to a raw-mode nonreading pane while probing
-  a second pane (releasing after 2.5 s if blocked to quantify stalls without hanging) and verifies
-  the exact 65,536-byte SHA-256; `continuous_resize` sweeps host PTY dimensions across 4 populated
-  panes and verifies final geometry convergence and reflow; `deep_history_attach` attaches a second
-  client to 4 panes × 5,000 rows while probing client 1 and verifies full scrollback SHA-256 parity.
+  `paste_nonreading_raw` sends a 64 KiB bracketed paste to a raw-mode pane that reads only the
+  first byte to prove delivery reached its PTY before holding stdin unread, probes a second pane
+  (reporting `raw_first_byte_observed`, `released_by_watchdog`, and `completed_while_raw_blocked`
+  with a 2.5 s watchdog release), and verifies the exact 65,536-byte SHA-256 including that first
+  byte; `continuous_resize` sweeps host PTY dimensions across 4 populated panes and verifies final
+  geometry convergence and reflow; `deep_history_attach` attaches a second client to 4 panes ×
+  5,000 rows while probing client 1 and verifies full scrollback SHA-256 parity.

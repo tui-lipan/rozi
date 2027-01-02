@@ -1759,6 +1759,119 @@ fn outbox_pane_bytes(client: &ClientConn, pane: PaneId) -> Vec<u8> {
 }
 
 #[test]
+fn a_pane_flood_behind_a_mark_replays_after_delivery_without_losing_other_panes() {
+    let mut server = SessionServer::new_named("dev");
+    server.max_backlog = 16 * 1024;
+    server.submit_max_delay = Duration::ZERO;
+    let mut pane = test_pane(3);
+    pane.pty = Some(
+        TerminalPty::spawn(TerminalPtyConfig::new("/bin/cat"), |_| {})
+            .unwrap()
+            .into(),
+    );
+    server.panes.insert(7, pane);
+    server.panes.insert(8, test_pane(1));
+    let (client, _stream) = attach_client(&mut server);
+    let prompt = server.session_prompt_input(7, "hello").unwrap();
+    server.write_prompt(7, prompt, false).unwrap();
+    server.process_client_control_now(
+        client,
+        ClientMessage::MarkedInput {
+            pane_id: 7,
+            local: false,
+            generation: 3,
+            bytes: b"after".to_vec(),
+            token: 6,
+        },
+    );
+    let reserved = server.client(client).unwrap().marked_bytes;
+    assert!(reserved > 0);
+    for _ in 0..8 {
+        broadcast_pane_output(&mut server, 7, 3, &[b'x'; 4096]);
+    }
+    broadcast_pane_output(&mut server, 8, 1, b"quiet");
+    assert!(!server.has_runnable_seed_work());
+    assert!(!server.pump_attach_seeds());
+    let conn = server.client(client).unwrap();
+    assert_eq!(conn.marked_bytes, reserved);
+    assert_eq!(conn.resync_pending.len(), 1);
+    assert_eq!(outbox_pane_bytes(conn, 8), b"quiet");
+    assert!(outbox_pane_bytes(conn, 7).is_empty());
+    assert!(decode_outbox_controls(conn).is_empty());
+
+    server.send_due_submits();
+    assert!(server.has_runnable_seed_work());
+    while server.pump_attach_seeds() {}
+    let conn = server.client(client).unwrap();
+    assert_eq!(conn.marked_bytes, 0);
+    assert!(conn.resync_pending.is_empty());
+    let messages = decode_outbox_controls(conn);
+    assert!(matches!(
+        messages[0],
+        ServerMessage::InputMarked { token: 6 }
+    ));
+    assert!(
+        messages
+            .iter()
+            .any(|m| matches!(m, ServerMessage::PaneReset { pane_id: 7, .. }))
+    );
+}
+
+#[test]
+fn cancelling_queued_typing_rejects_the_mark_once_without_reporting_every_key() {
+    let mut server = SessionServer::new_named("dev");
+    let (client, _stream) = attach_client(&mut server);
+    let mut pane = test_pane(3);
+    pane.pty = Some(
+        ServerPty::spawn(
+            TerminalPtyConfig::new("/bin/sh")
+                .arg("-c")
+                .arg("stty raw -echo; printf READY; exec sleep 60"),
+            Arc::clone(&server.events),
+            None,
+            7,
+            3,
+        )
+        .unwrap(),
+    );
+    server.panes.insert(7, pane);
+    wait_until(&mut server, |s| pane_text(s, None, 7).contains("READY"));
+    clear_outboxes(&mut server, &[client]);
+    server.accept_pane_input(client, 7, false, 3, &[b'x'; 65_536], true);
+    for _ in 0..3 {
+        server.accept_pane_input(client, 7, false, 3, b"y", true);
+    }
+    let input = ClientMessage::MarkedInput {
+        pane_id: 7,
+        local: false,
+        generation: 3,
+        bytes: b"z".to_vec(),
+        token: 6,
+    };
+    server.process_client_control_now(client, input.clone());
+    assert!(decode_outbox_controls(server.client(client).unwrap()).is_empty());
+    server.panes[&7].pty.as_ref().unwrap().kill().unwrap();
+    wait_until(&mut server, |s| {
+        s.client(client).unwrap().input_marks.is_empty()
+    });
+    let errors = |s: &SessionServer| {
+        let controls = decode_outbox_controls(s.client(client).unwrap());
+        assert!(
+            !controls
+                .iter()
+                .any(|m| matches!(m, ServerMessage::InputMarked { .. }))
+        );
+        controls
+            .iter()
+            .filter(|m| matches!(m, ServerMessage::Error { .. }))
+            .count()
+    };
+    assert_eq!(errors(&server), 1);
+    server.process_client_control_now(client, input);
+    assert_eq!(errors(&server), 2);
+}
+
+#[test]
 fn a_client_behind_on_one_pane_sheds_it_and_is_resynced_from_the_server_screen() {
     let mut server = SessionServer::new_named("dev");
     server.max_backlog = 16 * 1024;
@@ -8523,6 +8636,11 @@ fn semantic_packetization_waits_for_complete_graphics_commands() {
 fn independent_graphics_after_an_input_mark_never_replace_frames_ahead_of_it() {
     let mut server = SessionServer::new_named("graphics");
     let mut pane = test_pane(2);
+    pane.pty = Some(
+        TerminalPty::spawn(TerminalPtyConfig::new("/bin/cat"), |_| {})
+            .unwrap()
+            .into(),
+    );
     pane.screen_without_change()
         .process_bytes(b"\x1b_Ga=T,i=7,p=9,f=24,s=1,v=1,q=2,C=1;YWJj\x1b\\");
     pane.screen_without_change()

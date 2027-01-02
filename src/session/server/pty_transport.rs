@@ -5,6 +5,7 @@
 use super::*;
 use crate::platform::process::PtyProcess;
 use std::net::Shutdown;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Condvar, Mutex};
 use std::thread;
 use tui_lipan::{TerminalCellSize, TerminalPtyError, TerminalReadGateStats};
@@ -134,8 +135,21 @@ impl ServerPty {
 
     pub fn write(&self, bytes: &[u8]) -> io::Result<()> {
         match &self.backend {
-            Backend::Direct(pty) => pty.write(bytes),
+            Backend::Direct(pty) => pty.queue_write(bytes),
             Backend::Relay(remote) => remote.send(INPUT, bytes),
+        }
+    }
+
+    /// The caller can reply now if the write completed inline. A relay accepts
+    /// input at its command queue, as before, and drains it on its own thread.
+    pub(super) fn write_with(
+        &self,
+        bytes: &[u8],
+        complete: impl FnOnce(io::Result<()>) + Send + 'static,
+    ) -> io::Result<bool> {
+        match &self.backend {
+            Backend::Direct(pty) => pty.queue_write_with(bytes, complete),
+            Backend::Relay(remote) => remote.send(INPUT, bytes).map(|()| true),
         }
     }
 
@@ -235,6 +249,7 @@ const OUTPUT: u8 = 5;
 const ERROR: u8 = 6;
 const EXIT: u8 = 7;
 const SAMPLE: u8 = 8;
+const INPUT_READY: u8 = 9;
 
 fn frame(tag: u8, payload: &[u8]) -> io::Result<Vec<u8>> {
     if payload.len() > FRAME_LIMIT {
@@ -265,20 +280,151 @@ struct Sample {
     line_input: Option<bool>,
 }
 
+/// One input may be on the wire until the host accepts it. The next
+/// inputs stay in the bounded sender queue. Read policy is independent:
+/// pausing it behind a paste can stop the child draining that paste.
+#[derive(Default)]
+struct Commands {
+    state: Mutex<CommandQueue>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct CommandQueue {
+    packets: VecDeque<Vec<u8>>,
+    bytes: usize,
+    policy: Option<Vec<u8>>,
+    // The latest size and the number of input packets ahead of it. A full
+    // input queue must still let a second move update the original PTY.
+    resize: Option<(usize, Vec<u8>)>,
+    waiting: bool,
+    closed: bool,
+}
+
+impl Commands {
+    fn send(&self, tag: u8, payload: &[u8], blocking: bool) -> io::Result<()> {
+        // A bulk paste already amortizes its allocation. Prepare those
+        // packets outside the lock so the socket can drain concurrently.
+        const SLOT: usize = size_of::<Vec<u8>>();
+        let bulk = (tag == INPUT && payload.len() > SLOT)
+            .then(|| frame(tag, payload))
+            .transpose()?;
+        let mut state = self.state.lock().unwrap();
+        loop {
+            if state.closed {
+                return Err(io::Error::new(
+                    io::ErrorKind::BrokenPipe,
+                    "pane relay closed",
+                ));
+            }
+            if matches!(tag, OPEN | CREDIT) {
+                state.policy = Some(frame(tag, payload)?);
+                self.changed.notify_all();
+                return Ok(());
+            }
+            if tag == RESIZE {
+                // A newer size replaces the pending one at its original
+                // position, before any input already queued after it.
+                let ahead = state
+                    .resize
+                    .as_ref()
+                    .map_or(state.packets.len(), |(ahead, _)| *ahead);
+                state.resize = Some((ahead, frame(tag, payload)?));
+                self.changed.notify_all();
+                return Ok(());
+            }
+            // Charge the actual retained packet, including its queue slot.
+            // Appending a key to pending input costs just that key.
+            let merge = bulk.is_none()
+                && !state.packets.is_empty()
+                && state
+                    .resize
+                    .as_ref()
+                    .is_none_or(|(ahead, _)| *ahead < state.packets.len());
+            let cost = if merge {
+                payload.len()
+            } else {
+                payload.len() + 5 + SLOT
+            };
+            if state.bytes + cost <= FRAME_LIMIT + 5 + SLOT {
+                state.bytes += cost;
+                if merge {
+                    let packet = state.packets.back_mut().unwrap();
+                    packet.extend_from_slice(payload);
+                    let len = (packet.len() - 5) as u32;
+                    packet[1..5].copy_from_slice(&len.to_be_bytes());
+                } else {
+                    state.packets.push_back(match bulk {
+                        Some(packet) => packet,
+                        None => frame(tag, payload)?,
+                    });
+                    if !state.waiting {
+                        self.changed.notify_all();
+                    }
+                }
+                return Ok(());
+            }
+            if !blocking {
+                return Err(io::Error::new(io::ErrorKind::WouldBlock, "pane relay busy"));
+            }
+            state = self.changed.wait(state).unwrap();
+        }
+    }
+
+    fn next(&self, input_ack: bool) -> Option<Vec<u8>> {
+        let mut state = self.state.lock().unwrap();
+        while !state.closed {
+            if let Some(policy) = state.policy.take() {
+                return Some(policy);
+            }
+            let waiting = state.waiting;
+            // Preserve send order unless an outstanding input is blocking
+            // the next packet. Resize must reach the child even then.
+            if let Some((_, size)) = state.resize.take_if(|(ahead, _)| *ahead == 0 || waiting) {
+                self.changed.notify_all();
+                return Some(size);
+            }
+            if !waiting && let Some(packet) = state.packets.pop_front() {
+                state.bytes -= packet.len() + size_of::<Vec<u8>>();
+                if let Some((ahead, _)) = &mut state.resize {
+                    *ahead -= 1;
+                }
+                state.waiting = input_ack;
+                self.changed.notify_all();
+                return Some(packet);
+            }
+            state = self.changed.wait(state).unwrap();
+        }
+        None
+    }
+
+    fn acknowledge(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        if !std::mem::take(&mut state.waiting) {
+            return false;
+        }
+        if !state.packets.is_empty() {
+            self.changed.notify_all();
+        }
+        true
+    }
+
+    fn close(&self) {
+        self.state.lock().unwrap().closed = true;
+        self.changed.notify_all();
+    }
+}
+
 struct Remote {
     socket: Mutex<IpcConnection>,
-    commands: Arc<ByteQueue<Vec<u8>>>,
+    commands: Arc<Commands>,
     pid: Option<u32>,
     sample: Arc<Mutex<Sample>>,
 }
 
 impl Remote {
     fn send(&self, tag: u8, payload: &[u8]) -> io::Result<()> {
-        let packet = frame(tag, payload)?;
-        let size = packet.len();
-        self.commands
-            .try_push(packet, size)
-            .map_err(|_| io::Error::other("pane relay closed or busy"))
+        self.commands.send(tag, payload, false)
     }
 
     fn shutdown(&self) -> io::Result<()> {
@@ -298,6 +444,9 @@ pub(super) struct RelayOffer {
     name: String,
     source: [u8; 16],
     destination: [u8; 16],
+    /// Older receivers ignore this and confirm with 1 as before.
+    #[serde(default)]
+    input_ack: bool,
     pid: Option<u32>,
     sample: Sample,
 }
@@ -319,6 +468,10 @@ impl RelayOffer {
         generation: u64,
     ) -> io::Result<ServerPty> {
         let mut socket = self.endpoint()?.connect()?;
+        // Clone before arming timeouts. Named pipes copy each handle's
+        // deadlines while Unix sockets share them across all handles.
+        let mut reader = socket.try_clone()?;
+        let mut writer = socket.try_clone()?;
         socket.set_read_timeout(Some(TIMEOUT))?;
         socket.set_write_timeout(Some(TIMEOUT))?;
         let mut hello = [0; 16];
@@ -330,18 +483,17 @@ impl RelayOffer {
         let route = Arc::clone(&output);
         let sample = Arc::new(Mutex::new(self.sample));
         let signals = Arc::clone(&sample);
-        let commands = Arc::new(ByteQueue::<Vec<u8>>::new(FRAME_LIMIT + 5));
+        let input_ack = self.input_ack;
+        let commands = Arc::new(Commands::default());
+        let acknowledgements = Arc::clone(&commands);
         let queue = Arc::clone(&commands);
-        let mut reader = socket.try_clone()?;
-        let mut writer = socket.try_clone()?;
         let (start, ready) = mpsc::channel();
-        reader.set_read_timeout(None)?;
-        writer.set_write_timeout(None)?;
         thread::Builder::new()
             .name("move-output".into())
             .spawn(move || {
                 if ready.recv().is_ok() {
-                    read_output(&mut reader, &route, &signals);
+                    read_output(&mut reader, &route, &signals, &acknowledgements);
+                    acknowledgements.close();
                 }
             })?;
         let mut remote = Remote {
@@ -353,27 +505,27 @@ impl RelayOffer {
         thread::Builder::new()
             .name("move-input".into())
             .spawn(move || {
-                while let Some(bytes) = queue.pop_blocking() {
+                while let Some(bytes) = queue.next(input_ack) {
                     if writer.write_all(&bytes).is_err() {
                         break;
                     }
                 }
+                queue.close();
                 let _ = writer.shutdown(Shutdown::Both);
             })?;
         // Reserve all fallible local resources before asking the source to commit.
-        remote
-            .socket
-            .get_mut()
-            .unwrap()
-            .write_all(&self.destination)?;
+        let socket = remote.socket.get_mut().unwrap();
+        socket.write_all(&self.destination)?;
         let mut accepted = [0];
-        remote.socket.get_mut().unwrap().read_exact(&mut accepted)?;
+        socket.read_exact(&mut accepted)?;
         if accepted != [1] {
             return Err(io::Error::other("pane relay expired"));
         }
         // Confirm that the receiver really saw acceptance. The source must not
         // discard a running pane when that write landed after a timeout.
-        remote.socket.get_mut().unwrap().write_all(&[1])?;
+        socket.write_all(&[if input_ack { 2 } else { 1 }])?;
+        socket.set_read_timeout(None)?;
+        socket.set_write_timeout(None)?;
         let _ = start.send(());
         Ok(ServerPty {
             policy: Mutex::new(ReadPolicy::Open),
@@ -383,9 +535,15 @@ impl RelayOffer {
     }
 }
 
-fn read_output(stream: &mut IpcConnection, output: &Output, sample: &Mutex<Sample>) {
+fn read_output(
+    stream: &mut IpcConnection,
+    output: &Output,
+    sample: &Mutex<Sample>,
+    commands: &Commands,
+) {
     while let Ok((tag, bytes)) = read_frame(stream) {
         match tag {
+            INPUT_READY if bytes.is_empty() && commands.acknowledge() => {}
             OUTPUT => output.send(TerminalPtyEvent::Output(bytes.into())),
             SAMPLE if bytes.len() == 5 => {
                 let group = i32::from_be_bytes(bytes[..4].try_into().unwrap());
@@ -463,6 +621,7 @@ impl ServerPty {
             name: crate::session::remote::fresh_server_nonce()[..16].to_owned(),
             source: [0; 16],
             destination: [0; 16],
+            input_ack: true,
             pid: self.pid(),
             sample: self.sample(),
         };
@@ -550,6 +709,24 @@ impl Drop for Pending {
     }
 }
 
+// The output worker sends the acknowledgement ahead of the next batch
+// of pane output. Waking it never writes a socket on the input path.
+struct InputAck {
+    state: AtomicU8,
+    output: Arc<ByteQueue<TerminalPtyEvent>>,
+}
+
+impl InputAck {
+    const IDLE: u8 = 0;
+    const PENDING: u8 = 1;
+    const READY: u8 = 2;
+
+    fn ready(&self) {
+        self.state.store(Self::READY, Ordering::Release);
+        self.output.wake();
+    }
+}
+
 fn serve(
     offer: RelayOffer,
     listener: IpcListener,
@@ -573,6 +750,7 @@ fn serve(
     };
     drop(listener);
     drop(endpoint);
+    let mut sender = socket.try_clone()?;
     socket.set_read_timeout(Some(TIMEOUT))?;
     socket.set_write_timeout(Some(TIMEOUT))?;
     socket.write_all(&offer.source)?;
@@ -581,18 +759,27 @@ fn serve(
     if reply != offer.destination {
         return Ok(());
     }
-    let mut sender = socket.try_clone()?;
-    sender.set_write_timeout(None)?;
     let (begin, start) = mpsc::channel::<Arc<ServerPty>>();
-    let output = Arc::clone(&queue);
+    let ack = Arc::new(InputAck {
+        state: AtomicU8::new(InputAck::IDLE),
+        output: Arc::clone(&queue),
+    });
+    let output_ack = Arc::clone(&ack);
     thread::Builder::new()
         .name("move-host-output".into())
         .spawn(move || {
             if let Ok(pty) = start.recv() {
-                let _ = write_output(&mut sender, &pty, &output);
+                let failed = write_output(&mut sender, &pty, &output_ack).is_err();
                 let _ = sender.shutdown(Shutdown::Both);
+                if failed {
+                    // A saturated relay may be waiting in a PTY write instead
+                    // of reading the socket. Cancel it on a broken output link.
+                    output_ack.output.close();
+                    let _ = pty.kill();
+                }
             }
         })?;
+    let input_ack;
     {
         let mut decision = decision.lock().unwrap();
         if decision.cancelled {
@@ -601,10 +788,12 @@ fn serve(
         socket.write_all(&[1])?;
         let mut received = [0];
         socket.read_exact(&mut received)?;
-        if received != [1] {
+        input_ack = offer.input_ack && received == [2];
+        if !input_ack && received != [1] {
             return Ok(());
         }
         socket.set_read_timeout(None)?;
+        socket.set_write_timeout(None)?;
         decision.accepted = true;
     }
     let Ok(pty) = receiver.recv() else {
@@ -613,22 +802,24 @@ fn serve(
     let pty = Arc::new(pty);
     pty.apply_policy(ReadPolicy::Open);
     let _ = begin.send(Arc::clone(&pty));
-    let _ = read_commands(&mut socket, &pty);
+    let _ = read_commands(&mut socket, &pty, input_ack.then_some(&ack));
     queue.close();
     let _ = socket.shutdown(Shutdown::Both);
     pty.kill()
 }
 
-fn write_output(
-    socket: &mut IpcConnection,
-    pty: &ServerPty,
-    output: &ByteQueue<TerminalPtyEvent>,
-) -> io::Result<()> {
+fn write_output(socket: &mut IpcConnection, pty: &ServerPty, ack: &InputAck) -> io::Result<()> {
+    let output = &ack.output;
     // A shell may hand the foreground to a program which never writes to the
     // terminal. Sample on the same cadence as the server, even when idle.
     let mut previous = None;
     let mut next = Instant::now();
     loop {
+        let seen = output.wakes();
+        if ack.state.load(Ordering::Acquire) == InputAck::READY {
+            ack.state.store(InputAck::IDLE, Ordering::Release);
+            socket.write_all(&[INPUT_READY, 0, 0, 0, 0])?;
+        }
         let now = Instant::now();
         if now >= next {
             let sample = pty.sample();
@@ -642,10 +833,8 @@ fn write_output(
             next = now + Duration::from_millis(250);
         }
         let Some((event, _, _)) = output.try_pop_with_bytes_and_more() else {
-            if !output.wait_for_item_or_wake(
-                output.wakes(),
-                next.saturating_duration_since(Instant::now()),
-            ) && output.stats().closed
+            if !output.wait_for_item_or_wake(seen, next.saturating_duration_since(Instant::now()))
+                && output.stats().closed
             {
                 return Ok(());
             }
@@ -664,14 +853,61 @@ fn write_output(
     }
 }
 
-fn read_commands(socket: &mut IpcConnection, pty: &ServerPty) -> io::Result<()> {
+fn read_commands(
+    socket: &mut IpcConnection,
+    pty: &Arc<ServerPty>,
+    ack: Option<&Arc<InputAck>>,
+) -> io::Result<()> {
     loop {
         let (tag, bytes) = read_frame(socket)?;
         match tag {
             // A terminal can reject a write or resize transiently. It must not
             // be killed just because that operation failed.
             INPUT => {
-                let _ = pty.write(&bytes);
+                if let Some(ack) = ack
+                    && ack
+                        .state
+                        .compare_exchange(
+                            InputAck::IDLE,
+                            InputAck::PENDING,
+                            Ordering::AcqRel,
+                            Ordering::Acquire,
+                        )
+                        .is_err()
+                {
+                    return Err(io::Error::other("unexpected pane relay input"));
+                }
+                if let Err(error) = pty.write(&bytes)
+                    && error.kind() == io::ErrorKind::WouldBlock
+                {
+                    // There may already be input in flight when the pane
+                    // moves. Only this one frame may wait outside the queue.
+                    let host = Arc::clone(pty);
+                    let deliver = move || match &host.backend {
+                        Backend::Direct(master) => {
+                            let _ = master.write(&bytes);
+                        }
+                        Backend::Relay(remote) => {
+                            let _ = remote.commands.send(INPUT, &bytes, true);
+                        }
+                    };
+                    if let Some(ack) = ack {
+                        let ack = Arc::clone(ack);
+                        let draining = Host::new();
+                        thread::Builder::new()
+                            .name("move-drain".into())
+                            .spawn(move || {
+                                let _draining = draining;
+                                deliver();
+                                ack.ready();
+                            })?;
+                    } else {
+                        // A legacy sender cannot be paused independently.
+                        deliver();
+                    }
+                } else if let Some(ack) = ack {
+                    ack.ready();
+                }
             }
             RESIZE if bytes.len() == 8 => {
                 let word = |i| u16::from_be_bytes([bytes[i], bytes[i + 1]]);
@@ -757,15 +993,214 @@ mod tests {
     }
 
     #[test]
+    fn a_relay_sees_disconnect_while_the_child_is_not_reading() {
+        let (events, pty) = spawn("stty raw -echo; printf ready; exec sleep 60");
+        assert!(events.wait_for_item_or_wake(0, TIMEOUT));
+        let pty = Arc::new(pty);
+        let host = Arc::clone(&pty);
+        let (mut client, socket) = std::os::unix::net::UnixStream::pair().unwrap();
+        let (done, received) = mpsc::channel();
+        let reader = thread::spawn(move || {
+            let ack = Arc::new(InputAck {
+                state: AtomicU8::new(InputAck::IDLE),
+                output: Arc::new(ByteQueue::new(1024)),
+            });
+            let error = read_commands(&mut IpcConnection::from_unix(socket), &host, Some(&ack))
+                .unwrap_err();
+            let _ = done.send(error.kind());
+        });
+        pty.write(&vec![b'x'; FRAME_LIMIT]).unwrap();
+        client.write_all(&frame(INPUT, b"tail").unwrap()).unwrap();
+        client
+            .write_all(&frame(CREDIT, &[0, 0, 0, 32, 1]).unwrap())
+            .unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        let result = received.recv_timeout(TIMEOUT);
+        pty.kill().unwrap();
+        reader.join().unwrap();
+        assert_eq!(result.unwrap(), io::ErrorKind::UnexpectedEof);
+        assert_eq!(
+            *pty.policy.lock().unwrap(),
+            ReadPolicy::Credit {
+                bytes: 32,
+                available: true
+            }
+        );
+    }
+
+    #[test]
+    fn saturated_input_cannot_hide_a_relay_disconnect() {
+        saturated_transfer(false, false);
+        saturated_transfer(true, false);
+    }
+
+    #[test]
+    fn a_saturated_chain_delivers_accepted_input_in_order_after_the_child_resumes() {
+        saturated_transfer(true, true);
+    }
+
+    fn saturated_transfer(chained: bool, drain: bool) {
+        let temp = tempfile::tempdir().unwrap();
+        let gate = temp.path().join("gate");
+        assert!(
+            std::process::Command::new("mkfifo")
+                .arg(&gate)
+                .status()
+                .unwrap()
+                .success()
+        );
+        let mut release = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&gate)
+            .unwrap();
+
+        let source = Arc::new(ByteQueue::new(1024 * 1024));
+        let pty = ServerPty::spawn(
+            TerminalPtyConfig::new("/bin/sh")
+                .arg("-c")
+                .arg(r#"stty raw -echo; printf R; read go < "$1"; head -c "$2"; stty size"#)
+                .arg("relay")
+                .arg(gate.to_str().unwrap())
+                .arg((2 * FRAME_LIMIT + 10).to_string()),
+            Arc::clone(&source),
+            None,
+            7,
+            1,
+        )
+        .unwrap();
+        assert!(source.wait_for_item_or_wake(0, TIMEOUT));
+        let (done, completion) = mpsc::channel();
+        let mut bytes = vec![b'x'; FRAME_LIMIT];
+        assert!(
+            !pty.write_with(&bytes, move |result| {
+                let _ = done.send(result);
+            })
+            .unwrap()
+        );
+
+        let transfer = |pty: ServerPty, tail: &[u8], cols| {
+            drop(pty.output.route.lock().unwrap());
+            let pending = pty.offer().unwrap();
+            let destination = Arc::new(ByteQueue::new(1024 * 1024));
+            let moved = pending
+                .offer()
+                .connect(Arc::clone(&destination), 42, 11)
+                .unwrap();
+            pending.commit(pty);
+            // Wait for the initial sample and ready byte on every hop. An
+            // earlier disconnect can break the startup write and cancel
+            // the paste without the command reader ever observing EOF.
+            assert!(destination.wait_for_item_or_wake(0, TIMEOUT));
+            moved.write(tail).unwrap();
+            // The input worker has written the tail to the socket once it
+            // takes this following resize. The PTY still cannot absorb it.
+            moved
+                .resize_with_cell_size(cols, 30, TerminalCellSize::default())
+                .unwrap();
+            let Backend::Relay(remote) = &moved.backend else {
+                unreachable!()
+            };
+            let commands = &remote.commands;
+            let (state, _) = commands
+                .changed
+                .wait_timeout_while(commands.state.lock().unwrap(), TIMEOUT, |s| {
+                    s.bytes != 0 || s.resize.is_some()
+                })
+                .unwrap();
+            assert_eq!(state.bytes, 0);
+            assert!(state.resize.is_none());
+            drop(state);
+            (destination, moved)
+        };
+        let (events, moved) = transfer(pty, b"first", 90);
+        let (events, moved) = if chained {
+            // Completely fill the intermediate queue too.
+            bytes.fill(b'y');
+            moved.write(&bytes).unwrap();
+            assert_eq!(
+                moved.write(b"more").unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
+            transfer(moved, b"last", 97)
+        } else {
+            (events, moved)
+        };
+        drop(bytes);
+        assert!(matches!(events.try_pop(),
+            Some(ServerEvent::Pty(_, _, _, TerminalPtyEvent::Output(bytes))) if bytes.as_ref() == b"R"
+        ));
+        if drain {
+            moved.write(b"!").unwrap();
+            release.write_all(b"go\n").unwrap();
+            let mut seen = Vec::new();
+            while seen.last() != Some(&b'\n') {
+                assert!(events.wait_for_item_or_wake(events.wakes(), TIMEOUT));
+                let Some(ServerEvent::Pty(_, _, _, TerminalPtyEvent::Output(chunk))) =
+                    events.try_pop()
+                else {
+                    panic!("relay closed after {} bytes", seen.len());
+                };
+                seen.extend_from_slice(&chunk);
+            }
+            assert!(seen[..FRAME_LIMIT].iter().all(|&b| b == b'x'));
+            assert_eq!(&seen[FRAME_LIMIT..FRAME_LIMIT + 5], b"first");
+            assert!(
+                seen[FRAME_LIMIT + 5..2 * FRAME_LIMIT + 5]
+                    .iter()
+                    .all(|&b| b == b'y')
+            );
+            assert_eq!(&seen[2 * FRAME_LIMIT + 5..2 * FRAME_LIMIT + 10], b"last!");
+            assert_eq!(
+                String::from_utf8_lossy(&seen[2 * FRAME_LIMIT + 10..]).trim(),
+                "30 97"
+            );
+            completion.recv_timeout(TIMEOUT).unwrap().unwrap();
+        } else {
+            if chained {
+                let Backend::Relay(remote) = &moved.backend else {
+                    unreachable!()
+                };
+                remote
+                    .socket
+                    .lock()
+                    .unwrap()
+                    .shutdown(Shutdown::Read)
+                    .unwrap();
+            } else {
+                moved.kill().unwrap();
+            }
+            let result = completion.recv_timeout(TIMEOUT);
+            release.write_all(b"exit\n").unwrap();
+            assert!(result.unwrap().is_err());
+        }
+    }
+
+    #[test]
+    fn relay_input_racing_exit_cannot_turn_into_a_spawn_failure() {
+        let (events, pty) = spawn("printf final");
+        assert_eq!(result(&events, 7, 1), ("final".into(), 0));
+        let (mut client, socket) = std::os::unix::net::UnixStream::pair().unwrap();
+        client.write_all(&frame(INPUT, b"late").unwrap()).unwrap();
+        client.shutdown(Shutdown::Write).unwrap();
+        let error =
+            read_commands(&mut IpcConnection::from_unix(socket), &Arc::new(pty), None).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::UnexpectedEof);
+        assert!(events.try_pop().is_none());
+    }
+
+    #[test]
     fn moving_twice_keeps_the_same_child_and_retires_both_relays() {
-        let (source, pty) = spawn("read x; echo got:$x; exit 31");
+        let (source, pty) = spawn("read x; echo got:$x; stty size; exit 31");
         let intermediate = Arc::new(ByteQueue::new(1024 * 1024));
         let destination = Arc::new(ByteQueue::new(1024 * 1024));
         let first = pty.offer().unwrap();
-        let second = first
-            .offer()
-            .connect(Arc::clone(&intermediate), 2, 3)
-            .unwrap();
+        // An older transfer document has no input flow-control flag, and
+        // an older receiver answers a new offer with the same legacy byte.
+        let mut document = serde_json::to_value(first.offer()).unwrap();
+        document.as_object_mut().unwrap().remove("input_ack");
+        let legacy: RelayOffer = serde_json::from_value(document).unwrap();
+        let second = legacy.connect(Arc::clone(&intermediate), 2, 3).unwrap();
         first.commit(pty);
         source.close();
         let pending = second.offer().unwrap();
@@ -775,9 +1210,12 @@ mod tests {
             .unwrap();
         pending.commit(second);
         intermediate.close();
+        last.resize_with_cell_size(99, 33, TerminalCellSize::default())
+            .unwrap();
         last.write(b"final\n").unwrap();
         let (text, status) = result(&destination, 4, 5);
         assert!(text.contains("got:final"));
+        assert!(text.contains("33 99"));
         assert_eq!(status, 31);
     }
 

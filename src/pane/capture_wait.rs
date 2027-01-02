@@ -315,6 +315,12 @@ impl ScreenWait {
         }
     }
 
+    /// Preserve any echo seen while a write was in flight but count quiet
+    /// time only once its final byte reached the PTY.
+    pub(crate) fn confirm_input(&mut self, now: Instant) {
+        self.changed_at = now;
+    }
+
     /// The next moment [`Self::status`] can change while the screen stays as it is.
     pub(crate) fn next_check(&self) -> Instant {
         self.ready_at()

@@ -1337,7 +1337,14 @@ impl SessionServer {
             if pending.submit {
                 bytes.push(b'\r');
             }
-            self.handle_pane_input(None, pending.pane_id, pending.generation, &bytes);
+            let _ = self.submit_input(
+                None,
+                pending.pane_id,
+                pending.generation,
+                &bytes,
+                true,
+                None,
+            );
         }
     }
 

@@ -157,6 +157,7 @@ pub(super) fn encode_output(
     Some(Arc::new(EncodedOutput {
         bytes: frame,
         media: media.to_vec(),
+        acquired: false,
         required: None,
         scope: Some(PresentationKey {
             pane_id,
@@ -181,6 +182,7 @@ impl ClientConn {
             return false;
         };
         let output = Arc::make_mut(&mut front.bytes);
+        output.acquired = true;
         let start = protocol::PANE_OUTPUT_ACQUISITION_OFFSET;
         output.bytes[start..start + size_of::<u64>()].copy_from_slice(&sequence.to_be_bytes());
         true
@@ -193,7 +195,13 @@ impl ClientConn {
             .iter()
             .flat_map(|s| s.catch_up.iter().map(|f| &f.bytes));
         let (mut bytes, mut files) = (self.acquisitions.bytes, self.acquisitions.files);
-        for output in outbox.chain(catch_up) {
+        let marked = self
+            .input_marks
+            .values()
+            .flatten()
+            .flat_map(|m| &m.frames)
+            .map(|f| &f.bytes);
+        for output in outbox.chain(catch_up).chain(marked) {
             for media in &output.media {
                 bytes = bytes.saturating_add(media.file.byte_len());
                 files += 1;
@@ -231,14 +239,18 @@ pub(super) struct RetiredMedia {
 }
 impl RetiredMedia {
     pub(super) fn take(client: &mut ClientConn) -> Self {
+        let mut catch_up = client
+            .seed
+            .as_mut()
+            .map(|s| std::mem::take(&mut s.catch_up))
+            .unwrap_or_default();
+        for mark in client.input_marks.values_mut().flatten() {
+            catch_up.append(&mut mark.frames);
+        }
         Self {
             pending: std::mem::take(&mut client.acquisitions.pending),
             outbox: std::mem::take(&mut client.outbox),
-            catch_up: client
-                .seed
-                .as_mut()
-                .map(|s| std::mem::take(&mut s.catch_up))
-                .unwrap_or_default(),
+            catch_up,
         }
     }
     fn reap_one(&mut self) -> bool {

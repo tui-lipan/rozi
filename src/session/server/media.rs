@@ -382,6 +382,15 @@ impl SessionServer {
         selected_prefix: &std::cell::Cell<Option<usize>>,
         commit_media: bool,
     ) -> bool {
+        if let ServerEvent::InputWritten {
+            owner,
+            pane_id,
+            generation,
+            ..
+        } = event
+        {
+            return !blocked.contains(&(*owner, *pane_id, *generation));
+        }
         let ServerEvent::Pty(owner, id, generation, event) = event else {
             return true;
         };

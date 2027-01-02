@@ -1870,6 +1870,11 @@ fn a_submitted_agent_prompt_does_not_count_as_someone_typing() {
         info(rig.ask_now(3, "after submit")).state,
         AgentRequestState::Active
     );
+    // Finish the prompt first. A send behind its Enter now holds the
+    // headless reply until the bytes reach the PTY.
+    while rig.server.held_submit_deadline().is_some() {
+        rig.server.send_due_submits();
+    }
     assert!(
         control(
             &mut rig,

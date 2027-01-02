@@ -284,3 +284,8 @@ opt-level = 3
 
 [profile.dev.package.curve25519-dalek]
 opt-level = 3
+
+# Temporary until tui-lipan/tui-lipan#891 releases the queued PTY writer.
+# Remove this patch and the matching source exceptions before release.
+[patch.crates-io]
+tui-lipan = { git = "https://github.com/tui-lipan/tui-lipan", rev = "ae95f8ba8bb60338448649700eb0c92a66f24066" }

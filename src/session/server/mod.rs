@@ -291,6 +291,7 @@ pub struct SessionServer {
     /// How long a held Enter waits for its paste to be drawn before it is sent anyway.
     submit_max_delay: Duration,
     capture_waits: HashMap<ClientId, capture_waits::PendingCaptureWait>,
+    input_replies: HashMap<ClientId, headless::ReplyTo>,
     /// Layout writes handed to the client holding layout control, waiting for its answer.
     controller_relays: controller_relay::ControllerRelays,
     attachments: attachments::Attachments,
@@ -1033,6 +1034,16 @@ struct PaneSeedKey {
     generation: u64,
 }
 
+impl From<PaneSeedKey> for PresentationKey {
+    fn from(key: PaneSeedKey) -> Self {
+        Self {
+            pane_id: key.pane_id,
+            generation: key.generation,
+            local: false,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PaneSeedState {
     Pending,
@@ -1136,6 +1147,8 @@ struct EncodedOutput {
     bytes: Vec<u8>,
     media: Vec<tui_lipan::TerminalOutputMedia>,
     scope: Option<PresentationKey>,
+    /// A media frame already has its acquisition sequence assigned.
+    acquired: bool,
     /// The capability a client must have negotiated to be sent this frame: the send gate. Set from
     /// [`ServerMessage::required_capability`] when a control message is encoded.
     required: Option<protocol::Capability>,
@@ -1162,6 +1175,14 @@ struct CatchUpFrame {
     replacement: Option<ReplacementKey>,
     bytes: Arc<EncodedOutput>,
     delta: SeedDelta,
+}
+
+/// A sender takes its wait baseline at the mark. Keep exactly the
+/// intervening frames with each write, even if a later one finishes inline.
+struct InputMark {
+    reply: InputReply,
+    ready: Option<Arc<EncodedOutput>>,
+    frames: VecDeque<CatchUpFrame>,
 }
 
 struct PaneSeedReplay {
@@ -1418,6 +1439,12 @@ struct ClientConn {
     stream: IpcConnection,
     decoder: protocol::FrameDecoder,
     outbox: VecDeque<OutboxFrame>,
+    /// Output racing a marked write. Only the requesting
+    /// client and addressed pane wait. Bound this like the socket outbox,
+    /// but do not count it as transport pressure. The child may have to
+    /// drain output before it can read the gesture.
+    input_marks: HashMap<PresentationKey, VecDeque<InputMark>>,
+    marked_bytes: usize,
     outbox_base: u64,
     outbox_replacements: HashMap<ReplacementKey, u64>,
     coalesced_frames: u64,
@@ -1506,6 +1533,8 @@ impl ClientConn {
             stream,
             decoder: protocol::FrameDecoder::default(),
             outbox: VecDeque::new(),
+            input_marks: HashMap::new(),
+            marked_bytes: 0,
             outbox_base: 0,
             outbox_replacements: HashMap::new(),
             coalesced_frames: 0,
@@ -1552,11 +1581,7 @@ impl ClientConn {
     }
 
     fn front_started(&self) -> bool {
-        self.front_offset > 0
-            || self
-                .outbox
-                .front()
-                .is_some_and(|f| f.bytes.scope.is_some() && f.bytes.media.is_empty())
+        self.front_offset > 0 || self.outbox.front().is_some_and(|f| f.bytes.acquired)
     }
 
     fn paces_history(&self) -> bool {
@@ -1732,6 +1757,48 @@ impl ClientConn {
         if self.transport_closed || self.revoked_at.is_some() || !self.admits(&bytes) {
             return ClientFrameResult::Ignored;
         }
+        if !self.input_marks.is_empty()
+            && let Some(mark) = bytes
+                .scope
+                .and_then(|scope| self.input_marks.get_mut(&scope))
+                .and_then(|queue| queue.back_mut())
+        {
+            if let Some(key) = delta.pane()
+                && (self.resync_pending.contains(&key)
+                    || self
+                        .seed
+                        .as_ref()
+                        .is_some_and(|s| s.outdated.contains(&key)))
+            {
+                self.shed_bytes += bytes.len() as u64;
+                return ClientFrameResult::Ignored;
+            }
+            if self.marked_bytes.saturating_add(bytes.len()) > default_cap {
+                if let Some(key) = delta.pane().filter(|key| self.pane_is_sheddable(*key)) {
+                    self.shed_pane(key);
+                    self.shed_bytes += bytes.len() as u64;
+                    return ClientFrameResult::Ignored;
+                }
+                return ClientFrameResult::Overflow;
+            }
+            self.marked_bytes += bytes.len();
+            mark.frames.push_back(CatchUpFrame {
+                bytes,
+                delta,
+                replacement,
+            });
+            return ClientFrameResult::Queued;
+        }
+        self.push_after_mark(bytes, delta, default_cap, replacement)
+    }
+
+    fn push_after_mark(
+        &mut self,
+        bytes: Arc<EncodedOutput>,
+        delta: SeedDelta,
+        default_cap: usize,
+        replacement: Option<ReplacementKey>,
+    ) -> ClientFrameResult {
         if let SeedDelta::PaneOutput(key) = delta
             && self.deferred_replays.contains(&key)
         {
@@ -1992,6 +2059,18 @@ impl ClientConn {
 
     /// Stop delivering a pane's transcript to this client and arrange for a replay in its place.
     fn shed_pane(&mut self, key: PaneSeedKey) {
+        if let Some(marks) = self.input_marks.get_mut(&PresentationKey::from(key)) {
+            for mark in marks {
+                mark.frames.retain(|frame| {
+                    if frame.delta.pane().is_none() {
+                        return true;
+                    }
+                    self.marked_bytes -= frame.bytes.len();
+                    self.shed_bytes += frame.bytes.len() as u64;
+                    false
+                });
+            }
+        }
         let freed = self.purge_outbox_pane(key);
         self.shed_bytes += freed as u64;
         let Some(seed) = self.seed.as_mut().filter(|seed| !seed.baseline_queued) else {
@@ -2046,8 +2125,31 @@ impl ClientConn {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InputReply {
+    Marked {
+        client: ClientId,
+        token: u64,
+    },
+    Headless(ClientId),
+    Mouse {
+        client: ClientId,
+        request_id: u64,
+        mark: bool,
+    },
+    Typing(ClientId),
+    Prompt,
+}
+
 #[derive(Debug)]
 enum ServerEvent {
+    InputWritten {
+        owner: Option<ClientId>,
+        pane_id: PaneId,
+        generation: u64,
+        reply: InputReply,
+        result: io::Result<()>,
+    },
     MediaBarrier {
         client_id: ClientId,
         message: Box<ClientMessage>,
@@ -2296,6 +2398,7 @@ impl ServerEvent {
             Self::MediaBarrier { message, .. } => {
                 serde_json::to_vec(message).map_or(MAX_PTY_INGRESS_BYTES, |bytes| bytes.len())
             }
+            Self::InputWritten { .. } => 0,
             Self::Pty(_, _, _, TerminalPtyEvent::Output(bytes)) => bytes.len(),
             Self::Pty(_, _, _, TerminalPtyEvent::Exited(_) | TerminalPtyEvent::Error(_)) => 0,
             Self::DirectoryListing {
@@ -2502,6 +2605,7 @@ impl SessionServer {
             held_submits: HashMap::new(),
             submit_max_delay: prompt_input::SUBMIT_MAX_DELAY,
             capture_waits: HashMap::new(),
+            input_replies: HashMap::new(),
             controller_relays: Default::default(),
             attachments: attachments::Attachments::default(),
             recordings: recordings::Recordings::new(),
@@ -2901,6 +3005,25 @@ fn encode_control(message: &ServerMessage) -> Option<Arc<EncodedOutput>> {
         Arc::new(EncodedOutput {
             bytes: buf,
             required: message.required_capability(),
+            scope: match message {
+                ServerMessage::Exited {
+                    pane_id,
+                    generation,
+                    local,
+                    ..
+                }
+                | ServerMessage::Resized {
+                    pane_id,
+                    generation,
+                    local,
+                    ..
+                } => Some(PresentationKey {
+                    pane_id: *pane_id,
+                    generation: *generation,
+                    local: *local,
+                }),
+                _ => None,
+            },
             ..Default::default()
         })
     })
@@ -2932,6 +3055,11 @@ fn encode_pane_output(
         .map(|()| {
             Arc::new(EncodedOutput {
                 bytes: buf,
+                scope: Some(PresentationKey {
+                    pane_id,
+                    generation,
+                    local,
+                }),
                 ..Default::default()
             })
         })

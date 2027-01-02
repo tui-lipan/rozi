@@ -1822,8 +1822,7 @@ checksum = "99c847549fa6f9a526610965a06c2adb94f9a07a9e2334217cb03abb68924313"
 [[package]]
 name = "lipan-pty"
 version = "0.2.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "51f98672abcec2567bcc8f2f42c95cbcab42e05303f905deaa199c209c6dbf9e"
+source = "git+https://github.com/tui-lipan/lipan-pty?rev=43ee54f830c76f99f571f6be03cb1e831d3cceb7#43ee54f830c76f99f571f6be03cb1e831d3cceb7"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
@@ -3750,8 +3749,7 @@ dependencies = [
 [[package]]
 name = "tui-lipan"
 version = "0.65.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32d0c8eba28ab072ec5c7e86f17cc4bbb4040792995daf6a71b54db79c4d87b8"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=ae95f8ba8bb60338448649700eb0c92a66f24066#ae95f8ba8bb60338448649700eb0c92a66f24066"
 dependencies = [
  "ab_glyph_rasterizer",
  "arboard",
@@ -3878,8 +3876,7 @@ dependencies = [
 [[package]]
 name = "tui-lipan-macro"
 version = "0.65.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "99b1c136917ce0991c1d94d236a3e7670e4d265314de32deffc2d9eb81127938"
+source = "git+https://github.com/tui-lipan/tui-lipan?rev=ae95f8ba8bb60338448649700eb0c92a66f24066#ae95f8ba8bb60338448649700eb0c92a66f24066"
 dependencies = [
  "proc-macro2",
  "quote",

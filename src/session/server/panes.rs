@@ -524,64 +524,22 @@ impl SessionServer {
         }
     }
 
-    pub(super) fn handle_pane_input(
+    /// Queue a pane input in arrival order. Return whether the caller can
+    /// answer now. Waiting for the PTY here would block the whole session.
+    pub(super) fn submit_input(
         &mut self,
         owner: Option<ClientId>,
         pane_id: PaneId,
         generation: u64,
         bytes: &[u8],
-    ) {
-        if let Some(pane) = self.live_pane_mut(owner, pane_id, generation) {
-            pane.graphics_pacer.input(Instant::now());
-            if let Some(pty) = &pane.pty
-                && !pane.graphics_pacer.transport_held()
-            {
-                pty.apply_policy(super::graphics_pacer::ReadPolicy::Open);
-            }
+        latency_sensitive: bool,
+        reply: Option<InputReply>,
+    ) -> std::result::Result<bool, control::ControlResponse> {
+        if owner.is_none() && self.queue_behind_held_submit(pane_id, generation, bytes, reply)? {
+            return Ok(false);
         }
-        self.write_pane_input(owner, pane_id, generation, bytes);
-    }
-
-    pub(super) fn write_pane_input(
-        &mut self,
-        owner: Option<ClientId>,
-        pane_id: PaneId,
-        generation: u64,
-        bytes: &[u8],
-    ) {
-        if owner.is_none() && self.queue_behind_held_submit(pane_id, generation, bytes) {
-            return;
-        }
-        self.write_pane_now(owner, pane_id, generation, bytes);
-    }
-
-    /// Write `bytes` to the pane's program at once, ahead of anything held for it.
-    pub(super) fn write_pane_now(
-        &mut self,
-        owner: Option<ClientId>,
-        pane_id: PaneId,
-        generation: u64,
-        bytes: &[u8],
-    ) {
         let agents = self.settings.agents.clone();
-        if let Some(pane) = self.live_pane_mut(owner, pane_id, generation)
-            && let Some(pty) = &pane.pty
-        {
-            let _ = pty.write(bytes);
-            super::runtime::note_pane_input(pane, &agents, bytes);
-        }
-    }
-
-    /// Write `bytes` immediately to a live pane's PTY without queuing behind held submits,
-    /// propagating missing-pane, exited-pane, or PTY write failures to the caller.
-    pub(super) fn write_pane_now_checked(
-        &mut self,
-        owner: Option<ClientId>,
-        pane_id: PaneId,
-        generation: u64,
-        bytes: &[u8],
-    ) -> std::result::Result<(), control::ControlResponse> {
-        let agents = self.settings.agents.clone();
+        let events = Arc::clone(&self.events);
         let Some(pane) = self
             .pane_mut(owner, pane_id)
             .filter(|pane| pane.generation == generation)
@@ -591,25 +549,166 @@ impl SessionServer {
                 format!("pane {pane_id} not found"),
             ));
         };
-        if pane.exited.is_some() || pane.pty.is_none() {
+        let Some(pty) = pane.pty.as_ref().filter(|_| pane.exited.is_none()) else {
             return Err(control::ControlResponse::error_with(
                 control::ControlErrorCode::PaneNotRunning,
                 format!("pane {pane_id} PTY is not running"),
             ));
+        };
+        if latency_sensitive {
+            pane.graphics_pacer.input(Instant::now());
+            if !pane.graphics_pacer.transport_held() {
+                pty.apply_policy(super::graphics_pacer::ReadPolicy::Open);
+            }
         }
-        pane.graphics_pacer.input(Instant::now());
-        let pty = pane.pty.as_ref().expect("checked above");
-        if !pane.graphics_pacer.transport_held() {
-            pty.apply_policy(super::graphics_pacer::ReadPolicy::Open);
-        }
-        pty.write(bytes).map_err(|err| {
-            control::ControlResponse::error_with(
-                control::ControlErrorCode::PaneNotRunning,
-                format!("pane {pane_id} PTY write failed: {err}"),
-            )
-        })?;
+        let inline = pty
+            .write_with(bytes, move |result| {
+                let Some(reply) = reply else { return };
+                if matches!(reply, InputReply::Typing(_))
+                    && result
+                        .as_ref()
+                        .err()
+                        .is_none_or(|error| error.kind() == io::ErrorKind::ConnectionAborted)
+                {
+                    return;
+                }
+                // A completion adds no payload. Even a full output queue accepts it.
+                let _ = events.try_push(
+                    ServerEvent::InputWritten {
+                        owner,
+                        pane_id,
+                        generation,
+                        reply,
+                        result,
+                    },
+                    0,
+                );
+            })
+            .map_err(|error| Self::write_error(pane_id, error))?;
         super::runtime::note_pane_input(pane, &agents, bytes);
-        Ok(())
+        Ok(inline)
+    }
+
+    fn write_error(pane_id: PaneId, error: io::Error) -> control::ControlResponse {
+        let code = if error.kind() == io::ErrorKind::WouldBlock {
+            control::ControlErrorCode::Conflict
+        } else {
+            control::ControlErrorCode::PaneNotRunning
+        };
+        control::ControlResponse::error_with(
+            code,
+            format!("pane {pane_id} PTY write failed: {error}"),
+        )
+    }
+
+    pub(super) fn finish_input(
+        &mut self,
+        owner: Option<ClientId>,
+        pane_id: PaneId,
+        generation: u64,
+        reply: InputReply,
+        error: Option<control::ControlResponse>,
+    ) {
+        let key = PresentationKey {
+            pane_id,
+            generation,
+            local: owner.is_some(),
+        };
+        match reply {
+            InputReply::Headless(client) => {
+                if let Some(reply) = self.input_replies.remove(&client) {
+                    if let Some(error) = error {
+                        self.capture_waits.remove(&client);
+                        self.answer_held(client, &reply, error);
+                    } else if let Some(wait) = self.capture_waits.get_mut(&client) {
+                        wait.confirm_delivery();
+                    } else {
+                        self.answer_held(client, &reply, control::ControlResponse::empty());
+                    }
+                }
+            }
+            InputReply::Marked { client, token } => {
+                let message = error.map_or(ServerMessage::InputMarked { token }, Self::input_error);
+                self.finish_mark(client, key, reply, message);
+            }
+            InputReply::Mouse {
+                client,
+                request_id,
+                mark,
+            } => {
+                let message = ServerMessage::SendMouseResult {
+                    request_id,
+                    response: error.unwrap_or_else(control::ControlResponse::empty),
+                };
+                if mark {
+                    self.finish_mark(client, key, reply, message);
+                } else {
+                    self.enqueue(client, Target::Sender, message);
+                }
+            }
+            InputReply::Typing(client) => {
+                if let Some(response) = error {
+                    self.enqueue(client, Target::Sender, Self::input_error(response));
+                }
+            }
+            InputReply::Prompt => self.finish_prompt_paste(pane_id, generation, error),
+        }
+    }
+
+    pub(super) fn input_error(response: control::ControlResponse) -> ServerMessage {
+        ServerMessage::Error {
+            code: "conflict".into(),
+            message: response.error.unwrap_or_default(),
+            peer: None,
+        }
+    }
+
+    fn finish_mark(
+        &mut self,
+        client: ClientId,
+        key: PresentationKey,
+        reply: InputReply,
+        message: ServerMessage,
+    ) {
+        let cap = self.max_backlog;
+        let Some(conn) = self.client_mut(client) else {
+            return;
+        };
+        let Some(queue) = conn.input_marks.get_mut(&key) else {
+            return;
+        };
+        let Some(mark) = queue
+            .iter_mut()
+            .find(|mark| mark.reply == reply && mark.ready.is_none())
+        else {
+            return;
+        };
+        mark.ready = encode_control(&message);
+        while let Some(mark) = conn
+            .input_marks
+            .get_mut(&key)
+            .and_then(|queue| queue.pop_front_if(|m| m.ready.is_some()))
+        {
+            conn.marked_bytes -= size_of::<InputMark>();
+            if conn.push_delta_inner(mark.ready.unwrap(), SeedDelta::Control, cap, None)
+                == ClientFrameResult::Overflow
+            {
+                self.remove_client(client);
+                return;
+            }
+            for frame in mark.frames {
+                conn.marked_bytes -= frame.bytes.len();
+                if conn.push_after_mark(frame.bytes, frame.delta, cap, frame.replacement)
+                    == ClientFrameResult::Overflow
+                {
+                    self.remove_client(client);
+                    return;
+                }
+            }
+        }
+        if conn.input_marks[&key].is_empty() {
+            conn.input_marks.remove(&key);
+        }
     }
 
     /// Deliver parser effects for a PTY read or a synchronized frame released at attach
@@ -671,6 +770,17 @@ impl SessionServer {
 
     pub(super) fn handle_event(&mut self, event: ServerEvent) -> Option<ServerOutbound> {
         match event {
+            ServerEvent::InputWritten {
+                owner,
+                pane_id,
+                generation,
+                reply,
+                result,
+            } => {
+                let error = result.err().map(|error| Self::write_error(pane_id, error));
+                self.finish_input(owner, pane_id, generation, reply, error);
+                None
+            }
             ServerEvent::DirectoryListing {
                 client_id,
                 path,
